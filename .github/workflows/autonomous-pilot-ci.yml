@@ -25,8 +25,8 @@ jobs:
           node-version: '22'
       - run: python -m pip install playwright==1.51.0 Pillow==11.1.0
       - run: python -m playwright install --with-deps chromium
-      - run: node test_engine.js
-      - run: python test_archive.py && python test_vision_benchmark.py && python test_vision_provider.py
+      - run: node test_engine.js && node test_mission.js && python test_manifest_consistency.py
+      - run: python test_archive.py && python test_vision_benchmark.py && python test_public_vision_smoke.py && python test_vision_provider.py
       - run: python test_simulated_browser.py
       - run: python test_prototype.py
       - run: python test_archive_browser.py
