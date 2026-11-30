@@ -43,7 +43,7 @@ def run(out):
                     try:raw=get_bytes(s,url,12*1024*1024)
                     except (requests.RequestException,ValueError):continue
                     bytes_read+=len(raw)
-                    if bytes_read>200*1024*1024:raise RuntimeError('Public source download cap reached')
+                    if bytes_read>400*1024*1024:raise RuntimeError('Public source download cap reached')
                     row_ids.add(idx);used=set()
                     with Image.open(io.BytesIO(raw)) as im:
                         im=im.convert('RGB');iw,ih=im.size
