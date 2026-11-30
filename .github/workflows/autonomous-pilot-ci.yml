@@ -1,0 +1,32 @@
+name: Autonomous pilot verification
+on:
+  push:
+    branches: [autonomous-scouting-pilot]
+    paths: ['autonomous-pilot/**', '.github/workflows/autonomous-pilot-ci.yml']
+  pull_request:
+    branches: [main]
+    paths: ['autonomous-pilot/**']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: autonomous-pilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install playwright==1.51.0 Pillow==11.1.0
+      - run: python -m playwright install --with-deps chromium
+      - run: node test_engine.js
+      - run: python test_archive.py && python test_vision_benchmark.py
+      - run: python test_simulated_browser.py
+      - run: python test_prototype.py
+      - run: python test_archive_browser.py
