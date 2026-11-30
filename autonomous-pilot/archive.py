@@ -1,7 +1,7 @@
 """Private local synthetic archive. No cloud, no charges, no production data.
 Use only on loopback. Run with Python 3.10+; storage is additive SQLite.
 """
-import argparse, base64, binascii, datetime, hashlib, hmac, json, os, re, secrets, sqlite3
+import argparse, base64, binascii, datetime, hashlib, hmac, json, os, re, secrets, sqlite3, threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -10,6 +10,7 @@ FIELDS={'DEMO-A':(0,True),'DEMO-B':(110,True),'DEMO-C':(220,False)}
 TASKS={'ground','whole','detail'}
 MAX_PHOTO=20*1024*1024
 MAX_REQUEST=100*1024*1024
+from vision_provider import interpret_pair
 ID=re.compile(r'^[A-Za-z0-9_-]{1,100}$')
 IMAGE=re.compile(r'^data:(image/(?:jpeg|png|webp|gif|heic|heif|svg\+xml));base64,([A-Za-z0-9+/=]+)$')
 
@@ -64,7 +65,7 @@ def normalize(row):
 class Archive:
     def __init__(self,path):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
-        with self.connect() as db:db.executescript('''CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,field TEXT NOT NULL,type TEXT NOT NULL,photo_key TEXT UNIQUE,metadata TEXT NOT NULL,mime TEXT,original BLOB,sha256 TEXT);''')
+        with self.connect() as db:db.executescript('''CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,field TEXT NOT NULL,type TEXT NOT NULL,photo_key TEXT UNIQUE,metadata TEXT NOT NULL,mime TEXT,original BLOB,sha256 TEXT); CREATE TABLE IF NOT EXISTS vision_results(id TEXT PRIMARY KEY,field TEXT NOT NULL,year INTEGER NOT NULL,model_version TEXT NOT NULL,result TEXT NOT NULL,created_at TEXT NOT NULL);''')
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10);db.row_factory=sqlite3.Row;return db
     def ingest(self,package,role,allowed):
@@ -104,6 +105,32 @@ class Archive:
                     event['photo']='data:'+row['mime']+';base64,'+base64.b64encode(row['original']).decode('ascii')
                 rows.append(event)
             return {'format':FORMAT,'version':'0.3','events':rows}
+    def analyze_pending(self,provider):
+        if provider is None:return {'created':0,'errors':0,'status':'no-local-model-configured'}
+        created=0;errors=0
+        for field,(start,safe) in FIELDS.items():
+            if not safe:continue
+            with self.connect() as db:
+                rows=db.execute("SELECT id,metadata,original,sha256 FROM events WHERE field=? AND type='photo'",(field,)).fetchall()
+            images={};links={}
+            for row in rows:
+                meta=json.loads(row['metadata']);task=meta.get('task')
+                quality=meta.get('quality');
+                if task not in ('whole','detail') or meta.get('fixture') or not isinstance(quality,dict) or quality.get('state')!='basic-pass':continue
+                if hashlib.sha256(row['original']).hexdigest()!=row['sha256']:continue
+                images[task]=row['original'];links[task]={'id':row['id'],'sha256':row['sha256']}
+            if set(images)!= {'whole','detail'}:continue
+            identity=hashlib.sha256(canonical({'field':field,'year':2027,'evidence':links,'model':provider.version,'provider':provider.provider}).encode()).hexdigest()
+            with self.connect() as db:
+                if db.execute('SELECT 1 FROM vision_results WHERE id=?',(identity,)).fetchone():continue
+            try:
+                result=interpret_pair(provider,images);record={'id':identity,'field':field,'year':2027,'evidence':links,**result};stamp=datetime.datetime.now(datetime.timezone.utc).isoformat();record['created_at']=stamp
+                with self.connect() as db:
+                    cur=db.execute('INSERT OR IGNORE INTO vision_results VALUES(?,?,?,?,?,?)',(identity,field,2027,provider.version,canonical(record),stamp));created+=cur.rowcount
+            except Exception:errors+=1 # evidence remains saved; next upload or explicit retry can try again
+        return {'created':created,'errors':errors,'status':'review_required'}
+    def export_vision(self):
+        with self.connect() as db:return [json.loads(r['result']) for r in db.execute('SELECT result FROM vision_results ORDER BY rowid')]
     def backup(self,target):
         target=Path(target)
         if target.exists():raise Rejected('Backup destination already exists')
@@ -112,9 +139,9 @@ class Archive:
         with self.connect() as source,sqlite3.connect(target) as dest:source.backup(dest)
 
 
-def make_server(archive,owner_token,tech_token,port=0):
+def make_server(archive,owner_token,tech_token,port=0,provider=None):
     if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
-    roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})]
+    roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})];vision_lock=threading.Lock()
     root=Path(__file__).resolve().parent
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass # never log bearer tokens or evidence
@@ -128,11 +155,14 @@ def make_server(archive,owner_token,tech_token,port=0):
         def do_GET(self):
             if self.path in ('/','/index.html','/sw.js'):
                 name='index.html' if self.path in ('/','/index.html') else 'sw.js';data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
-            if self.path not in ('/api/archive','/api/session'):self.reply(404,{'error':'Not found'});return
+            if self.path not in ('/api/archive','/api/session','/api/vision'):self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
             role,allowed=auth
             if self.path=='/api/session':self.reply(200,{'role':role,'fields':sorted(allowed)});return
+            if self.path=='/api/vision':
+                if role!='owner':self.reply(403,{'error':'Owner access required'});return
+                self.reply(200,{'configured':provider is not None,'results':archive.export_vision()});return
             try:self.reply(200,archive.export(allowed,role))
             except Rejected as e:self.reply(409,{'error':str(e)})
         def do_POST(self):
@@ -142,15 +172,23 @@ def make_server(archive,owner_token,tech_token,port=0):
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<=MAX_REQUEST:raise Rejected('Invalid request size')
-                package=json.loads(self.rfile.read(size));role,allowed=auth;added=archive.ingest(package,role,allowed);self.reply(200,{'added':added,'role':role})
+                package=json.loads(self.rfile.read(size));role,allowed=auth;added=archive.ingest(package,role,allowed)
+                try:
+                    with vision_lock:analysis=archive.analyze_pending(provider)
+                except Exception:analysis={'status':'analysis-error-evidence-saved','created':0,'errors':1}
+                self.reply(200,{'added':added,'role':role,'analysis':analysis if role=='owner' else {'status':'received'}})
             except (Rejected,ValueError,TypeError) as e:self.reply(400,{'error':str(e)})
             except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
     return ThreadingHTTPServer(('127.0.0.1',port),Handler)
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');args=parser.parse_args();archive=Archive(args.db)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');parser.add_argument('--model-dir');args=parser.parse_args();archive=Archive(args.db)
     if args.backup:archive.backup(args.backup);print('Independent SQLite backup created:',args.backup)
     else:
-        owner=secrets.token_urlsafe(24);tech=secrets.token_urlsafe(24);server=make_server(archive,owner,tech,args.port);print(f'Local synthetic prototype only: http://127.0.0.1:{server.server_port}\nOwner token: {owner}\nTechnician token: {tech}\nTokens expire when this server stops. No public sharing.',flush=True)
+        provider=None
+        if args.model_dir:
+            from vision_provider import LocalPlantModel
+            provider=LocalPlantModel(args.model_dir);print('Local research vision model configured; results require review.',flush=True)
+        owner=secrets.token_urlsafe(24);tech=secrets.token_urlsafe(24);server=make_server(archive,owner,tech,args.port,provider);print(f'Local synthetic prototype only: http://127.0.0.1:{server.server_port}\nOwner token: {owner}\nTechnician token: {tech}\nTokens expire when this server stops. No public sharing.',flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:server.server_close()
