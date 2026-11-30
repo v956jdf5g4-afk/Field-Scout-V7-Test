@@ -1,0 +1,156 @@
+"""Private local synthetic archive. No cloud, no charges, no production data.
+Use only on loopback. Run with Python 3.10+; storage is additive SQLite.
+"""
+import argparse, base64, binascii, datetime, hashlib, hmac, json, os, re, secrets, sqlite3
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+FORMAT='field-scout-synthetic-v02'
+FIELDS={'DEMO-A':(0,True),'DEMO-B':(110,True),'DEMO-C':(220,False)}
+TASKS={'ground','whole','detail'}
+MAX_PHOTO=20*1024*1024
+MAX_REQUEST=100*1024*1024
+ID=re.compile(r'^[A-Za-z0-9_-]{1,100}$')
+IMAGE=re.compile(r'^data:(image/(?:jpeg|png|webp|gif|heic|heif|svg\+xml));base64,([A-Za-z0-9+/=]+)$')
+
+class Rejected(ValueError): pass
+
+def canonical(row):return json.dumps(row,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False)
+def ident(s):return isinstance(s,str) and bool(ID.fullmatch(s))
+def time_ok(s):
+    if not isinstance(s,str):return False
+    try:return datetime.datetime.fromisoformat(s.replace('Z','+00:00')).tzinfo is not None
+    except ValueError:return False
+
+def finite(v):return type(v) in (int,float) and -1e12<v<1e12
+
+def valid_location(loc,field):
+    if not isinstance(loc,dict) or not all(finite(loc.get(k)) for k in ('x','y','accuracy','age')):return False
+    x,y,a,age=(loc[k] for k in ('x','y','accuracy','age'))
+    start,safe=FIELDS[field]
+    return safe and 0<=a<=25 and 0<=age<=60 and start<x-a and x+a<start+100 and 0<y-a and y+a<100
+
+def parse_photo(row):
+    if not isinstance(row.get('photo'),str):raise Rejected('Missing original image')
+    m=IMAGE.fullmatch(row['photo'])
+    if not m:raise Rejected('Invalid image encoding')
+    mime=m.group(1)
+    try:raw=base64.b64decode(m.group(2),validate=True)
+    except binascii.Error:raise Rejected('Invalid image bytes')
+    if not raw or len(raw)>MAX_PHOTO:raise Rejected('Invalid image size')
+    if mime=='image/svg+xml' and (not row.get('fixture') or len(raw)>50000):raise Rejected('SVG only permitted for synthetic examples')
+    # Preserve bytes exactly; never render untrusted SVG on the server.
+    return mime,raw
+
+def normalize(row):
+    if not isinstance(row,dict):raise Rejected('Invalid event')
+    f=row.get('field'); typ=row.get('type')
+    if not ident(row.get('id')) or f not in FIELDS or row.get('year')!=2027 or not time_ok(row.get('at')) or typ not in ('photo','help','resolved','review'):raise Rejected('Invalid event identity')
+    # Canonicalize JSON and reject non-finite values before write.
+    try:canonical(row)
+    except (ValueError,TypeError):raise Rejected('Non-JSON event')
+    meta=dict(row); raw=None; mime=None; photo_key=None
+    if typ=='photo':
+        if row.get('task') not in TASKS or row.get('photoKey')!=f+'|'+row['task'] or not valid_location(row.get('location'),f) or type(row.get('fixture')) is not bool:raise Rejected('Invalid photo context')
+        mime,raw=parse_photo(row);meta.pop('photo');photo_key=row['photoKey']
+    elif typ=='help':
+        if row.get('task') not in TASKS or not FIELDS[f][1]:raise Rejected('Invalid help context')
+    elif typ=='resolved':
+        if not ident(row.get('target')):raise Rejected('Invalid help reference')
+    elif typ=='review':
+        if not isinstance(row.get('note'),str) or not row['note'].strip() or len(row['note'])>10000:raise Rejected('Invalid judgment')
+    return meta,mime,raw,photo_key
+
+class Archive:
+    def __init__(self,path):
+        self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
+        with self.connect() as db:db.executescript('''CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,field TEXT NOT NULL,type TEXT NOT NULL,photo_key TEXT UNIQUE,metadata TEXT NOT NULL,mime TEXT,original BLOB,sha256 TEXT);''')
+    def connect(self):
+        db=sqlite3.connect(self.path,timeout=10);db.row_factory=sqlite3.Row;return db
+    def ingest(self,package,role,allowed):
+        if role not in ('owner','technician'):raise Rejected('Unknown role')
+        if not isinstance(package,dict) or package.get('format')!=FORMAT or not isinstance(package.get('events'),list) or len(package['events'])>1000:raise Rejected('Invalid backup format')
+        prepared=[];seen=set()
+        for row in package['events']:
+            meta,mime,raw,key=normalize(row)
+            if meta['id'] in seen:raise Rejected('Duplicate event ID in request')
+            seen.add(meta['id'])
+            if meta['field'] not in allowed or role=='technician' and meta['type'] not in ('photo','help'):raise Rejected('Role or assignment denied')
+            prepared.append((meta,mime,raw,key))
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE');added=0
+            for meta,mime,raw,key in prepared:
+                val=canonical(meta);digest=hashlib.sha256(raw).hexdigest() if raw is not None else None
+                old=db.execute('SELECT metadata,mime,original,sha256 FROM events WHERE id=?',(meta['id'],)).fetchone()
+                if old:
+                    if (old['metadata'],old['mime'],old['original'],old['sha256'])!=(val,mime,raw,digest):raise Rejected('Conflicting event ID')
+                    continue
+                try:db.execute('INSERT INTO events VALUES(?,?,?,?,?,?,?,?)',(meta['id'],meta['field'],meta['type'],key,val,mime,raw,digest))
+                except sqlite3.IntegrityError:raise Rejected('Conflicting task photo')
+                added+=1
+            for meta,_,_,_ in prepared:
+                if meta['type']=='resolved':
+                    target=db.execute('SELECT field,type FROM events WHERE id=?',(meta['target'],)).fetchone()
+                    if not target or target['type']!='help' or target['field']!=meta['field']:raise Rejected('Orphan help resolution')
+            return added
+    def export(self,allowed,role='owner'):
+        with self.connect() as db:
+            rows=[]
+            for row in db.execute('SELECT * FROM events ORDER BY rowid'):
+                if row['field'] not in allowed or role=='technician' and row['type'] not in ('photo','help','resolved'):continue
+                event=json.loads(row['metadata'])
+                if row['original'] is not None:
+                    if hashlib.sha256(row['original']).hexdigest()!=row['sha256']:raise Rejected('Archive image integrity check failed')
+                    event['photo']='data:'+row['mime']+';base64,'+base64.b64encode(row['original']).decode('ascii')
+                rows.append(event)
+            return {'format':FORMAT,'version':'0.3','events':rows}
+    def backup(self,target):
+        target=Path(target)
+        if target.exists():raise Rejected('Backup destination already exists')
+        # Exclusive creation prevents overwriting an existing backup.
+        with target.open('xb'):pass
+        with self.connect() as source,sqlite3.connect(target) as dest:source.backup(dest)
+
+
+def make_server(archive,owner_token,tech_token,port=0):
+    if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
+    roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})]
+    root=Path(__file__).resolve().parent
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass # never log bearer tokens or evidence
+        def reply(self,status,obj):
+            data=json.dumps(obj,allow_nan=False).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+        def auth(self):
+            header=self.headers.get('Authorization','');token=header[7:] if header.startswith('Bearer ') else ''
+            for expected,role,allowed in roles:
+                if hmac.compare_digest(token,expected):return role,allowed
+            self.reply(401,{'error':'Authentication required'});return None
+        def do_GET(self):
+            if self.path in ('/','/index.html','/sw.js'):
+                name='index.html' if self.path in ('/','/index.html') else 'sw.js';data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
+            if self.path not in ('/api/archive','/api/session'):self.reply(404,{'error':'Not found'});return
+            auth=self.auth()
+            if not auth:return
+            role,allowed=auth
+            if self.path=='/api/session':self.reply(200,{'role':role,'fields':sorted(allowed)});return
+            try:self.reply(200,archive.export(allowed,role))
+            except Rejected as e:self.reply(409,{'error':str(e)})
+        def do_POST(self):
+            if self.path!='/api/archive':self.reply(404,{'error':'Not found'});return
+            auth=self.auth()
+            if not auth:return
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=MAX_REQUEST:raise Rejected('Invalid request size')
+                package=json.loads(self.rfile.read(size));role,allowed=auth;added=archive.ingest(package,role,allowed);self.reply(200,{'added':added,'role':role})
+            except (Rejected,ValueError,TypeError) as e:self.reply(400,{'error':str(e)})
+            except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
+    return ThreadingHTTPServer(('127.0.0.1',port),Handler)
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');args=parser.parse_args();archive=Archive(args.db)
+    if args.backup:archive.backup(args.backup);print('Independent SQLite backup created:',args.backup)
+    else:
+        owner=secrets.token_urlsafe(24);tech=secrets.token_urlsafe(24);server=make_server(archive,owner,tech,args.port);print(f'Local synthetic prototype only: http://127.0.0.1:{server.server_port}\nOwner token: {owner}\nTechnician token: {tech}\nTokens expire when this server stops. No public sharing.',flush=True)
+        try:server.serve_forever()
+        except KeyboardInterrupt:server.server_close()
