@@ -30,7 +30,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert len(a.export_vision())==1 and a.export_vision()[0]['status']=='review_required'
             click(owner,'Retrieve authorized archive records');owner.get_by_text('additional authorized records',exact=False).wait_for();click(owner,'Office review');owner.locator('#visionRefresh').click();owner.get_by_text('Local model candidate — review required').wait_for();assert 'bassia scoparia' in owner.locator('#screen').inner_text()
             tech.locator('#visionRefresh').click();tech.get_by_text('Owner access required').wait_for();assert 'Local model candidate' not in tech.locator('#screen').inner_text()
-            owner.locator('#archiveToken').fill('technician');assert 'Local model candidate' not in owner.locator('#screen').inner_text()
+            # Force a busy operation: invalidation must not depend on a full render.
+            owner.evaluate('restoring=true');owner.locator('#archiveToken').fill('technician');assert 'Local model candidate' not in owner.locator('#screen').inner_text();owner.evaluate('restoring=false');
+            owner.locator('#visionRefresh').click();owner.get_by_text('Owner access required').wait_for();assert 'Local model candidate' not in owner.locator('#screen').inner_text()
             print('PASS: actual image capture, automatic paired inference through test stub, owner display, technician denial, token change clears results; no automated clearance')
             b.close()
     finally:s.shutdown();s.server_close()
