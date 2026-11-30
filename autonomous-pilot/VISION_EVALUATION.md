@@ -1,0 +1,19 @@
+# Vision component selection and benchmark — 2026-11-30
+
+Goal: use the best validated replaceable component, without storing field history in a vendor. No account, purchase or private data transfer authorized. The benchmark tool is implemented and unit-tested; no actual model accuracy has been measured.
+
+## Initial candidates
+- Pl@ntNet API: published free plan allows 500 identifications/day including commercial use; rejects requests beyond free quota; one request can use up to five photos of the same plant. Pricing/terms say photos are processed in memory, with query history retained; account and key required. It is a plant-ID component, not a weed-density, crop-stage, or treatment engine. Confirm image metadata handling, contractual privacy, applicable data rights, model version tracking and regional performance before private use. Do not register on the owner's behalf or send real data. https://my.plantnet.org/pricing ; https://my.plantnet.org/terms_of_use ; https://docs.plantnet.org/en/reference/api-plantnet/
+- General multimodal model: flexible reasoning and additional-evidence requests; ChatGPT subscription is not an automated API allowance. Use blinded offline/manual predictions initially, or a local model if suitable hardware/weights are available. No paid API.
+- Local regional detector: potentially lower cost and better crop/weed discrimination, but requires suitable labeled data, weights/training, independent testing and a maintenance plan. Do not start custom training until baseline performance is measured.
+
+## Public datasets
+1. Rai et al., ImageWeeds v2 (2023), 3,975 images across five regional weed species. https://data.mendeley.com/datasets/8kjcztbjz2/2 ; https://pubmed.ncbi.nlm.nih.gov/37920388/ . Prefer ground-level images; aerial and repeated views are not independent tests.
+2. Upadhyay et al., Weed-crop dataset in precision agriculture v2 (2025), NDSU, RGB YOLO annotations for five weeds and eight crops. CC BY 4.0 per publisher. https://data.mendeley.com/datasets/mthv4ppwyw/2 (DOI 10.17632/mthv4ppwyw.2). Hugging Face mirror: https://huggingface.co/datasets/Project-AgML/weed_crop_detection . Use independently labeled plant crops and separate whole-scene density benchmark. Preserve attribution and dataset version.
+
+Dataset bytes not retrieved in this environment: Python DNS failed, and public dataset-viewer API URL could not be opened/downloaded. No local model runtime/weights identified; no provider API key. Do not substitute synthetic drawings for recognition accuracy.
+
+## Test protocol
+Start with the five supported species: kochia, common ragweed, horseweed, redroot pigweed, waterhemp. Add crops, grasses and non-target plants as negative controls. Group all images of the same plant, visit, field and acquisition session to prevent leakage across calibration and holdout; require independent field/season holdout before making real recommendations. Use known labels, blinded predictions, preserve raw output and image hashes. Score precision among accepted predictions AND recall including abstentions; report coverage, confusion and missing predictions. Threshold 0.90 is an initial uncalibrated test setting, not a calibrated probability. Do not accept field-wide conclusions from individual plant pictures. The script never declares the agronomic gate passed. Other agronomic tasks require separate evidence/benchmarks.
+
+Use `python vision_benchmark.py truth.jsonl --blind-manifest blind.jsonl` to produce inputs with no labels, then `python vision_benchmark.py truth.jsonl predictions.jsonl --threshold 0.90 --output results.json`. Both outputs refuse overwrite. Truth record: sample_id, image_path, image_sha256, species (scientific binomial), group_id, split (calibration or holdout). Prediction: sample_id, image_sha256, species, score, provider, model_version. Paths must not embed labels for blinded execution. No hidden external calls. Test harness contains only fictional predictions.
