@@ -3,11 +3,11 @@ Use only on loopback. Run with Python 3.10+; storage is additive SQLite.
 """
 import argparse, base64, binascii, datetime, hashlib, hmac, json, os, re, secrets, sqlite3, threading
 from pathlib import Path
+from contextlib import contextmanager,closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-FORMAT='field-scout-synthetic-v02'
-FIELDS={'DEMO-A':(0,True),'DEMO-B':(110,True),'DEMO-C':(220,False)}
-TASKS={'ground','whole','detail'}
+from mission_manifest import MANIFEST,VISITS,FIELDS,context,verify_location,photo_key
+FORMAT='field-scout-synthetic-v03'
 MAX_PHOTO=20*1024*1024
 MAX_REQUEST=100*1024*1024
 from vision_provider import interpret_pair
@@ -25,12 +25,6 @@ def time_ok(s):
 
 def finite(v):return type(v) in (int,float) and -1e12<v<1e12
 
-def valid_location(loc,field):
-    if not isinstance(loc,dict) or not all(finite(loc.get(k)) for k in ('x','y','accuracy','age')):return False
-    x,y,a,age=(loc[k] for k in ('x','y','accuracy','age'))
-    start,safe=FIELDS[field]
-    return safe and 0<=a<=25 and 0<=age<=60 and start<x-a and x+a<start+100 and 0<y-a and y+a<100
-
 def parse_photo(row):
     if not isinstance(row.get('photo'),str):raise Rejected('Missing original image')
     m=IMAGE.fullmatch(row['photo'])
@@ -45,29 +39,35 @@ def parse_photo(row):
 
 def normalize(row):
     if not isinstance(row,dict):raise Rejected('Invalid event')
-    f=row.get('field'); typ=row.get('type')
-    if not ident(row.get('id')) or f not in FIELDS or row.get('year')!=2027 or not time_ok(row.get('at')) or typ not in ('photo','help','resolved','review'):raise Rejected('Invalid event identity')
-    # Canonicalize JSON and reject non-finite values before write.
-    try:canonical(row)
-    except (ValueError,TypeError):raise Rejected('Non-JSON event')
-    meta=dict(row); raw=None; mime=None; photo_key=None
+    typ=row.get('type')
+    if not ident(row.get('id')) or not time_ok(row.get('at')) or typ not in ('photo','help','resolved','review'):raise Rejected('Invalid event identity')
+    try:v,site=context(row);canonical(row)
+    except (ValueError,TypeError,OverflowError) as e:raise Rejected(str(e))
+    meta=dict(row);raw=None;mime=None;key=None
     if typ=='photo':
-        if row.get('task') not in TASKS or row.get('photoKey')!=f+'|'+row['task'] or not valid_location(row.get('location'),f) or type(row.get('fixture')) is not bool:raise Rejected('Invalid photo context')
-        mime,raw=parse_photo(row);meta.pop('photo');photo_key=row['photoKey']
-    elif typ=='help':
-        if row.get('task') not in TASKS or not FIELDS[f][1]:raise Rejected('Invalid help context')
+        try:valid=verify_location(row,v,site)
+        except (ValueError,TypeError,OverflowError):valid=False
+        if row.get('photoKey')!=photo_key(row) or not valid or type(row.get('fixture')) is not bool:raise Rejected('Invalid photo context')
+        mime,raw=parse_photo(row);meta.pop('photo');key=row['photoKey']
     elif typ=='resolved':
         if not ident(row.get('target')):raise Rejected('Invalid help reference')
     elif typ=='review':
         if not isinstance(row.get('note'),str) or not row['note'].strip() or len(row['note'])>10000:raise Rejected('Invalid judgment')
-    return meta,mime,raw,photo_key
+    return meta,mime,raw,key
 
 class Archive:
     def __init__(self,path):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
-        with self.connect() as db:db.executescript('''CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,field TEXT NOT NULL,type TEXT NOT NULL,photo_key TEXT UNIQUE,metadata TEXT NOT NULL,mime TEXT,original BLOB,sha256 TEXT); CREATE TABLE IF NOT EXISTS vision_results(id TEXT PRIMARY KEY,field TEXT NOT NULL,year INTEGER NOT NULL,model_version TEXT NOT NULL,result TEXT NOT NULL,created_at TEXT NOT NULL);''')
+        with self.connect() as db:
+            existing=db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
+            version=db.execute('PRAGMA user_version').fetchone()[0]
+            if existing and version!=5:raise Rejected('Archive schema not 0.5; keep the earlier archive and use its matching prototype')
+            db.executescript('''PRAGMA user_version=5; CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,field TEXT NOT NULL,type TEXT NOT NULL,photo_key TEXT UNIQUE,metadata TEXT NOT NULL,mime TEXT,original BLOB,sha256 TEXT); CREATE TABLE IF NOT EXISTS vision_results(id TEXT PRIMARY KEY,field TEXT NOT NULL,year INTEGER NOT NULL,model_version TEXT NOT NULL,result TEXT NOT NULL,created_at TEXT NOT NULL);''')
+    @contextmanager
     def connect(self):
-        db=sqlite3.connect(self.path,timeout=10);db.row_factory=sqlite3.Row;return db
+        with closing(sqlite3.connect(self.path,timeout=10)) as db:
+            db.row_factory=sqlite3.Row
+            with db:yield db
     def ingest(self,package,role,allowed):
         if role not in ('owner','technician'):raise Rejected('Unknown role')
         if not isinstance(package,dict) or package.get('format')!=FORMAT or not isinstance(package.get('events'),list) or len(package['events'])>1000:raise Rejected('Invalid backup format')
@@ -91,8 +91,8 @@ class Archive:
                 added+=1
             for meta,_,_,_ in prepared:
                 if meta['type']=='resolved':
-                    target=db.execute('SELECT field,type FROM events WHERE id=?',(meta['target'],)).fetchone()
-                    if not target or target['type']!='help' or target['field']!=meta['field']:raise Rejected('Orphan help resolution')
+                    target=db.execute('SELECT field,type,metadata FROM events WHERE id=?',(meta['target'],)).fetchone()
+                    if not target or target['type']!='help' or target['field']!=meta['field'] or json.loads(target['metadata']).get('visit')!=meta['visit'] or json.loads(target['metadata']).get('site')!=meta['site']:raise Rejected('Orphan help resolution')
             return added
     def export(self,allowed,role='owner'):
         with self.connect() as db:
@@ -104,30 +104,29 @@ class Archive:
                     if hashlib.sha256(row['original']).hexdigest()!=row['sha256']:raise Rejected('Archive image integrity check failed')
                     event['photo']='data:'+row['mime']+';base64,'+base64.b64encode(row['original']).decode('ascii')
                 rows.append(event)
-            return {'format':FORMAT,'version':'0.3','events':rows}
+            return {'format':FORMAT,'version':'0.5','events':rows}
     def analyze_pending(self,provider):
         if provider is None:return {'created':0,'errors':0,'status':'no-local-model-configured'}
         created=0;errors=0
-        for field,(start,safe) in FIELDS.items():
-            if not safe:continue
-            with self.connect() as db:
-                rows=db.execute("SELECT id,metadata,original,sha256 FROM events WHERE field=? AND type='photo'",(field,)).fetchall()
-            images={};links={}
-            for row in rows:
-                meta=json.loads(row['metadata']);task=meta.get('task')
-                quality=meta.get('quality');
-                if task not in ('whole','detail') or meta.get('fixture') or not isinstance(quality,dict) or quality.get('state')!='basic-pass':continue
-                if hashlib.sha256(row['original']).hexdigest()!=row['sha256']:continue
-                images[task]=row['original'];links[task]={'id':row['id'],'sha256':row['sha256']}
-            if set(images)!= {'whole','detail'}:continue
-            identity=hashlib.sha256(canonical({'field':field,'year':2027,'evidence':links,'model':provider.version,'provider':provider.provider}).encode()).hexdigest()
+        with self.connect() as db:
+            rows=db.execute("SELECT id,metadata,original,sha256 FROM events WHERE type='photo'").fetchall()
+        groups={}
+        for row in rows:
+            meta=json.loads(row['metadata']);task=meta.get('task');quality=meta.get('quality')
+            if task not in ('whole','detail') or meta.get('fixture') or not isinstance(quality,dict) or quality.get('state')!='basic-pass':continue
+            if hashlib.sha256(row['original']).hexdigest()!=row['sha256']:continue
+            group=groups.setdefault((meta['visit'],meta['site']),{});group[task]=row
+        for (visit,site),group in groups.items():
+            if set(group)!= {'whole','detail'}:continue
+            v=VISITS[visit];links={task:{'id':row['id'],'sha256':row['sha256']} for task,row in group.items()};images={task:row['original'] for task,row in group.items()}
+            identity=hashlib.sha256(canonical({'visit':visit,'site':site,'evidence':links,'model':provider.version,'provider':provider.provider}).encode()).hexdigest()
             with self.connect() as db:
                 if db.execute('SELECT 1 FROM vision_results WHERE id=?',(identity,)).fetchone():continue
             try:
-                result=interpret_pair(provider,images);record={'id':identity,'field':field,'year':2027,'evidence':links,**result};stamp=datetime.datetime.now(datetime.timezone.utc).isoformat();record['created_at']=stamp
+                result=interpret_pair(provider,images);record={'id':identity,'field':v['fieldId'],'year':v['year'],'visit':visit,'site':site,'geometryVersion':v['geometryVersion'],'evidence':links,**result};stamp=datetime.datetime.now(datetime.timezone.utc).isoformat();record['created_at']=stamp
                 with self.connect() as db:
-                    cur=db.execute('INSERT OR IGNORE INTO vision_results VALUES(?,?,?,?,?,?)',(identity,field,2027,provider.version,canonical(record),stamp));created+=cur.rowcount
-            except Exception:errors+=1 # evidence remains saved; next upload or explicit retry can try again
+                    cur=db.execute('INSERT OR IGNORE INTO vision_results VALUES(?,?,?,?,?,?)',(identity,v['fieldId'],v['year'],provider.version,canonical(record),stamp));created+=cur.rowcount
+            except Exception:errors+=1
         return {'created':created,'errors':errors,'status':'review_required'}
     def export_vision(self):
         with self.connect() as db:return [json.loads(r['result']) for r in db.execute('SELECT result FROM vision_results ORDER BY rowid')]
@@ -136,7 +135,7 @@ class Archive:
         if target.exists():raise Rejected('Backup destination already exists')
         # Exclusive creation prevents overwriting an existing backup.
         with target.open('xb'):pass
-        with self.connect() as source,sqlite3.connect(target) as dest:source.backup(dest)
+        with self.connect() as source,closing(sqlite3.connect(target)) as dest:source.backup(dest)
 
 
 def make_server(archive,owner_token,tech_token,port=0,provider=None):
@@ -182,7 +181,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None):
     return ThreadingHTTPServer(('127.0.0.1',port),Handler)
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');parser.add_argument('--model-dir');args=parser.parse_args();archive=Archive(args.db)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive-05.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');parser.add_argument('--model-dir');args=parser.parse_args();archive=Archive(args.db)
     if args.backup:archive.backup(args.backup);print('Independent SQLite backup created:',args.backup)
     else:
         provider=None
