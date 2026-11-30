@@ -1,7 +1,7 @@
 name: Regional weed classifier feasibility
 on:
-  push:
-    branches: [autonomous-scouting-pilot]
+  pull_request:
+    branches: [main]
     paths: ['autonomous-pilot/regional_vision_smoke.py', '.github/workflows/autonomous-regional-vision.yml']
 permissions:
   contents: read
@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regional:
+    if: github.head_ref == 'autonomous-scouting-pilot'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
