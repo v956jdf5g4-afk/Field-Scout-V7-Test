@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 c=b.new_context(viewport={'width':390,'height':844});page=c.new_page();page.set_default_timeout(10000);page.goto(url);page.get_by_text('Ready. Data stored only on this device.').wait_for();page.get_by_text('Local archive (optional)').click();page.locator('#archiveToken').fill(token);return c,page
             def click(p,n):p.get_by_role('button',name=n,exact=True).click()
             tc,tech=client('technician');oc,owner=client('owner')
-            click(tech,'Start next assignment');click(tech,'Simulate arrival in field')
+            click(tech,'Start next assignment');click(tech,'Simulate arrival at point')
             for task in ('ground','whole','detail'):
                 im=Image.new('RGB',(640,480),'#a8b38c');d=ImageDraw.Draw(im)
                 for x in range(0,640,20):
