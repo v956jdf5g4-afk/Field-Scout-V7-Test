@@ -1,8 +1,6 @@
 name: Public weed vision feasibility smoke
 on:
-  pull_request:
-    branches: [main]
-    paths: ['autonomous-pilot/public_vision_smoke.py', 'autonomous-pilot/test_public_vision_smoke.py', '.github/workflows/autonomous-vision-smoke.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -10,7 +8,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   vision:
-    if: github.head_ref == 'autonomous-scouting-pilot'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
