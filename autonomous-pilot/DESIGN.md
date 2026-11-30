@@ -1,3 +1,7 @@
+# Current governing decision — November 30, 2026
+
+Exception-based consulting, not literal replacement of the consultant. A novice technician collects evidence using an iPhone; the system performs routine scheduling, investigation, analysis and documentation, and the owner handles genuine professional judgment remotely. Ordinary field visits by the owner should become unnecessary. Separate least-privilege technician access is a production requirement, not permission to employ children or expose private data. Preserve an owner-controlled twenty-year field intelligence asset with original evidence, open formats, replaceable AI providers, versioned schemas and independently restorable backups. Investigate commercial components before building replacements; no subscriptions, API usage charges, contact or data uploads without explicit authorization. Planning targets: $250 pilot, $3,000 first year, $1,000 ongoing per year; authorized additional spend $0. These are targets, not quotations. Owner authorizes isolated prototype development with minimal involvement; production stays unchanged. Prior draft below remains historical where inconsistent.
+
 # Autonomous scouting pilot — charter v0.1
 Status: approved direction, experimental implementation only. Supersedes the feature freeze for isolated research, not production gates. Preserve V7.3.0 and the V7.4 review branch.
 
