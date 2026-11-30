@@ -37,8 +37,15 @@ def class_names(payload):
     return names
 
 def candidates(row,names):
-    objects=row.get('objects',{});b=objects.get('bbox');c=objects.get('category',objects.get('category_id'))
-    if not isinstance(b,list) or not isinstance(c,list) or len(b)!=len(c):raise ValueError('Unsupported annotation schema')
+    objects=row.get('objects',{});keys=('category','category_id','categories','label')
+    if isinstance(objects,list):
+        b=[o.get('bbox') for o in objects];c=[next((o[k] for k in keys if k in o),None) for o in objects]
+    elif isinstance(objects,dict):
+        b=objects.get('bbox');c=next((objects[k] for k in keys if k in objects),None)
+    else:raise ValueError('Unsupported annotation container: '+type(objects).__name__)
+    if not isinstance(b,list) or not isinstance(c,list) or len(b)!=len(c):
+        print('Annotation keys/types:',{k:(type(v).__name__,len(v) if isinstance(v,list) else None) for k,v in objects.items()} if isinstance(objects,dict) else 'list',flush=True)
+        raise ValueError('Unsupported annotation schema')
     out=[]
     for k,(box,category) in enumerate(zip(b,c)):
         if type(category) is not int or not 0<=category<len(names):raise ValueError('Unknown category')
