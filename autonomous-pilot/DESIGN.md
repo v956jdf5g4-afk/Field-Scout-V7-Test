@@ -28,3 +28,7 @@ F: production readiness: iPhone offline capture, sync/recovery, independent back
 
 ## First increment
 Standalone synthetic capture pilot separate from live shell and existing IndexedDB. One sample workflow with photo evidence and locally durable receipts. No GPS/AI/chemical validation claim. Next increment: test real iPhone camera/storage and implement boundary assignment with uncertainty using synthetic geometry. Keep all existing application files unchanged.
+
+## 0.5 design clarification — November 30, 2026
+
+Permanent evidence context is the versioned tuple field ID, crop year, geometry version, visit ID, site ID and task ID. Require explicit manifest membership, visit clearance and time window; use a fresh browser position at each device-test save and fail closed when uncertainty intersects an edge or another site. Never credit prior visits or years toward new assignments. Original bytes, digests and separate judgments remain additive and exportable. Current synthetic site layout is an engineering fixture, not an agronomic sampling protocol. The loopback archive separates temporary owner/technician tokens for testing; it is not a private remote deployment. Both public-image model benchmarks failed suitability; no provider may be called validated, and interpretation cannot authorize treatment. Independent field/session/season ground truth, representative image and crop-negative coverage, density/stage checks, secure private transport and actual iPhone trials remain required. No main/production changes or real data before privacy gate.
