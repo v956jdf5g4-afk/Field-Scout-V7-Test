@@ -2,7 +2,7 @@ name: Quadrat calibration verification
 on:
   pull_request:
     branches: [main]
-    paths: ['autonomous-pilot/quadrat.py','autonomous-pilot/test_quadrat.py','autonomous-pilot/sampling_protocol.py','autonomous-pilot/test_sampling_protocol.py','autonomous-pilot/quadrat_archive.py','autonomous-pilot/test_quadrat_archive.py','.github/workflows/quadrat-verification.yml']
+    paths: ['autonomous-pilot/quadrat.py','autonomous-pilot/test_quadrat.py','autonomous-pilot/sampling_protocol.py','autonomous-pilot/test_sampling_protocol.py','autonomous-pilot/quadrat_archive.py','autonomous-pilot/test_quadrat_archive.py','autonomous-pilot/field_validation.py','autonomous-pilot/test_field_validation.py','.github/workflows/quadrat-verification.yml']
 permissions:
   contents: read
 jobs:
@@ -21,3 +21,4 @@ jobs:
       - run: python test_quadrat.py
       - run: python test_sampling_protocol.py
       - run: python test_quadrat_archive.py
+      - run: python test_field_validation.py
