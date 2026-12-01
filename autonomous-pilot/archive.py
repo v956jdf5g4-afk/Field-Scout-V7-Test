@@ -153,7 +153,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             self.reply(401,{'error':'Authentication required'});return None
         def do_GET(self):
             if self.path in ('/','/index.html','/sw.js') or self.path=='/monitor.html' and monitor is not None:
-                name='index.html' if self.path in ('/','/index.html') else 'sw.js';data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
+                name='index.html' if self.path in ('/','/index.html') else self.path.lstrip('/');data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
             if self.path not in ('/api/archive','/api/session','/api/vision') and not (self.path=='/api/monitor' and monitor is not None):self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
