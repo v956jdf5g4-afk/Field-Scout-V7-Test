@@ -4,6 +4,7 @@ Use only on loopback. Run with Python 3.10+; storage is additive SQLite.
 import argparse, base64, binascii, datetime, hashlib, hmac, json, os, re, secrets, sqlite3, threading
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
+import ipaddress, ssl
 from contextlib import contextmanager,closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -172,8 +173,17 @@ class Archive:
         with self.connect() as source,closing(sqlite3.connect(target)) as dest:source.backup(dest)
 
 
-def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None):
+def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None):
     if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
+    try:address=ipaddress.IPv4Address(bind_ip)
+    except (ipaddress.AddressValueError,ValueError):raise ValueError('Explicit IPv4 bind address required')
+    networks=[ipaddress.IPv4Network(x) for x in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
+    if bind_ip!='127.0.0.1' and not any(address in n for n in networks):raise ValueError('Only loopback or an explicit RFC1918 private LAN address is supported')
+    if bool(tls_cert)!=bool(tls_key) or (bind_ip!='127.0.0.1' and not tls_cert):raise ValueError('Private LAN requires a TLS certificate and key; no plaintext network listener')
+    tls=None
+    if tls_cert:
+        if min(len(owner_token),len(tech_token))<24:raise ValueError('TLS test mode requires strong temporary tokens')
+        tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(str(tls_cert),str(tls_key))
     roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})];vision_lock=threading.Lock()
     root=Path(__file__).resolve().parent
     class Handler(BaseHTTPRequestHandler):
@@ -185,7 +195,14 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             for expected,role,allowed in roles:
                 if hmac.compare_digest(token,expected):return role,allowed
             self.reply(401,{'error':'Authentication required'});return None
+        def trusted_request(self):
+            hosts=self.server.allowed_hosts;origins=self.server.allowed_origins
+            host=self.headers.get_all('Host',[]);origin=self.headers.get_all('Origin',[])
+            if len(host)!=1 or host[0].lower() not in hosts or len(origin)>1 or origin and origin[0] not in origins:
+                self.reply(403,{'error':'Unexpected host or origin'});return False
+            return True
         def do_GET(self):
+            if not self.trusted_request():return
             parsed=urlsplit(self.path)
             if parsed.path=='/api/archive/page':
                 auth=self.auth()
@@ -204,7 +221,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             auth=self.auth()
             if not auth:return
             role,allowed=auth
-            if self.path=='/api/session':self.reply(200,{'role':role,'fields':sorted(allowed)});return
+            if self.path=='/api/session':self.reply(200,{'role':role,'fields':sorted(allowed),'transport':'synthetic-tls' if tls else 'synthetic-loopback'});return
             if self.path.startswith('/api/monitor/photo/'):
                 try:mime,raw=monitor.photo(self.path.rsplit('/',1)[-1],role,allowed)
                 except (ValueError,sqlite3.Error):self.reply(404,{'error':'Image unavailable'});return
@@ -219,6 +236,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             try:self.reply(200,archive.export(allowed,role))
             except Rejected as e:self.reply(409,{'error':str(e)})
         def do_POST(self):
+            if not self.trusted_request():return
             if self.path not in ('/api/archive','/api/archive/event','/api/monitor') or self.path=='/api/monitor' and monitor is None:self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
@@ -238,7 +256,16 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 self.reply(200,{'added':added,'role':role,'analysis':analysis if role=='owner' else {'status':'received'}})
             except (Rejected,ValueError,TypeError) as e:self.reply(400,{'error':str(e)})
             except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
-    return ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    server=ThreadingHTTPServer((bind_ip,port),Handler)
+    names=[bind_ip]+(['localhost'] if bind_ip=='127.0.0.1' and not tls else [])
+    scheme='https' if tls else 'http';p=server.server_port;default=443 if tls else 80
+    hosts={f'{name}:{p}' for name in names}
+    if p==default:hosts.update(names)
+    server.allowed_hosts=hosts;server.allowed_origins={scheme+'://'+(name if p==default else f'{name}:{p}') for name in names}
+    if tls:
+        try:server.socket=tls.wrap_socket(server.socket,server_side=True)
+        except Exception:server.server_close();raise
+    return server
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive-05.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');parser.add_argument('--model-dir');parser.add_argument('--monitor-ledger',help='Separate synthetic review ledger');args=parser.parse_args();archive=Archive(args.db)
