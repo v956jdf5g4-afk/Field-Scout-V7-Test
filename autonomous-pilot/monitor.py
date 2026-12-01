@@ -86,10 +86,23 @@ class Monitor:
                 elif kind=="cancel":t["request"]=None
                 elif kind=="retire":t["active"]=False
         return tracks,events
+    def backup(self,target):
+        target=Path(target).resolve()
+        fail_if(target==self.archive or target==self.path or target.exists(),"Backup must be a new separate file")
+        with target.open("xb"):pass
+        with self.db() as src,closing(sqlite3.connect(target)) as dest:src.backup(dest)
+    def verify_links(self,tracks,pairs):
+        for t in tracks.values():
+            obs=list(t["observations"])
+            if t["request"] and t["request"]["submitted"] and t["request"]["submitted"].get("pair"):obs.append(t["request"]["submitted"])
+            for o in obs:
+                p=pairs.get(o["pair"])
+                fail_if(not p or o["date"]!=p["date"] or o["evidence"]!={k:{"id":v["id"],"sha256":v["sha256"]} for k,v in p["photos"].items()},"Previously linked source evidence changed or missing")
     def view(self,role,allowed):
         fail_if(role not in ("owner","technician"),"Invalid role")
         pairs=self.evidence()
         with self.db() as db:tracks,events=self.replay(db)
+        self.verify_links(tracks,pairs)
         active=[]
         for t in tracks.values():
             if t["field"] not in allowed:continue
@@ -123,7 +136,7 @@ class Monitor:
             fingerprint=hashlib.sha256(canonical(command).encode()).hexdigest()
             if old:
                 prior=json.loads(old[0]);fail_if(prior["fingerprint"]!=fingerprint or prior["role"]!=role or prior["field"] not in allowed,"Conflicting event ID");return {"added":0}
-            tracks,_=self.replay(db);t=tracks.get(tid);e={"id":cid,"track":tid,"action":action,"role":role,"fingerprint":fingerprint}
+            tracks,_=self.replay(db);self.verify_links(tracks,pairs);t=tracks.get(tid);e={"id":cid,"track":tid,"action":action,"role":role,"fingerprint":fingerprint}
             if action=="start":
                 fail_if(t is not None,"Track already exists")
                 key=command.get("pair");o=observation(key,command.get("height_mm"));p=pairs[key];marker=command.get("marker")
