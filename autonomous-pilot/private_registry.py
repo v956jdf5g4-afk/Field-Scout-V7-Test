@@ -122,6 +122,12 @@ class PrivateRegistry:
             r=db.execute('SELECT snapshot,payload FROM visits WHERE id=?',(visit_id,)).fetchone();reject(r is None,'Unknown visit')
             manifest=self._snapshot(db,r['snapshot']);v=next((x for x in manifest['visits'] if x['id']==visit_id),None)
             reject(v is None or canonical(v)!=r['payload'],'Visit/snapshot integrity failure');return manifest,v
+    def identity(self):
+        # First immutable snapshot identifies this registry lineage, including restored copies.
+        with self.db() as db:
+            row=db.execute('SELECT id FROM snapshots ORDER BY rowid LIMIT 1').fetchone()
+            reject(row is None,'Registry has no initial snapshot')
+            return hashlib.sha256(('field-scout-registry-v1:'+digest(self._snapshot(db,row['id']))).encode()).hexdigest()
     def assignment_bundle(self,allowed_visits):
         """Server-side scope input only. Never let client choose this list as authorization."""
         reject(not isinstance(allowed_visits,(set,frozenset,list,tuple)) or len(allowed_visits)>10000 or not all(valid_id(v) for v in allowed_visits),'Invalid authorized visit scope')
