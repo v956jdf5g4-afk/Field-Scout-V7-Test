@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for y in range(0,480,16):
                 for x in range(0,640,16):d.rectangle((x,y,x+15,y+15),fill=(20,70,30) if (x//16+y//16)%2 else (220,210,150))
             buf=io.BytesIO();im.save(buf,format='PNG');raw=buf.getvalue()
-            tech.locator('input[type=file]').set_input_files({'name':'test.png','mimeType':'image/png','buffer':raw});expect(tech.get_by_role('button',name='Verify location and save')).to_be_enabled()
+            tech.locator('input[type=file]').set_input_files({'name':'test.png','mimeType':'image/png','buffer':raw});expect(tech.get_by_role('button',name='Verify location and save')).to_be_enabled();tech.locator('#monitorLink').click();expect(tech.locator('#status')).to_contain_text('Finish saving');assert tech.url.endswith('/private/')
             tc.set_geolocation({'latitude':site['latitude']+.01,'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Verify location and save').click();expect(tech.locator('#status')).to_contain_text('picture retained')
             tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Verify location and save').click();expect(tech.locator('#status')).to_contain_text('Original saved on this device.')
             assert tech.evaluate('events.length')==1;tech.evaluate('navigator.serviceWorker.ready');tech.wait_for_function('navigator.serviceWorker.controller !== null');tc.set_offline(True);tech.reload();expect(tech.locator('#status')).to_contain_text('Offline profile loaded');assert tech.evaluate('events.length')==1
