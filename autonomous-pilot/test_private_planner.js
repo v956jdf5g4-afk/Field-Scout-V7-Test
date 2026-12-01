@@ -22,4 +22,10 @@ assert.equal(rows[0].id,'help');assert.equal(rows[1].id,'old');assert.deepEqual(
 assert.throws(()=>plan([a('A',-2,2),a('A',-2,2)],[],now));
 assert.throws(()=>get(a('A',2,1)));
 assert.equal(get(a('A',-2,2),photos).collectionComplete,true);
-console.log('PASS: 17 deterministic planner assertions; priority deadlines, holds, help, review coverage, assigned task deduplication, visit isolation');
+const nt={type:'no_target',visit:'A',site:'S1',id:'N',groundId:'ground'};
+assert.equal(get(a('A',-2,2),[p('A','ground'),nt]).state,'review');
+assert.equal(get(a('A',-2,2),[p('A','ground'),nt]).photoCount,1);
+assert.equal(get(a('A',-2,2),[nt]).done,0);
+assert.equal(get(a('A',-2,2),[p('A','ground'),nt,r('A',['ground'])]).pendingReviews,1);
+assert.equal(get(a('A',-2,2),[p('A','ground'),nt,r('A',['ground','N'])]).state,'collected');
+console.log('PASS: deterministic planner assertions for deadlines, holds, help, review coverage, task deduplication, visit isolation and visible-target outcomes');
