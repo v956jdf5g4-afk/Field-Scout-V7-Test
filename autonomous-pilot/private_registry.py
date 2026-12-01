@@ -130,7 +130,7 @@ class PrivateRegistry:
             m,v=self.resolve_visit(vid)
             f=next(x for x in m['fields'] if x['id']==v['fieldId'] and x['year']==v['year'])
             # No unrelated fields/visits, farmer data, or full private snapshot contents.
-            result.append({'snapshotId':m['snapshotId'],'visit':v,'field':f})
+            result.append({'snapshotId':m['snapshotId'],'snapshotSha256':digest(m),'visit':v,'field':f})
         return {'format':'field-scout-scoped-assignments-v1','mode':'synthetic-only','assignments':result}
     def verify_position(self,visit_id,site_id,fix,now_ms):
         m,v=self.resolve_visit(visit_id);s=next((x for x in v['sites'] if x['id']==site_id),None)
