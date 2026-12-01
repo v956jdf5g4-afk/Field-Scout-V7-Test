@@ -151,6 +151,7 @@ class Monitor:
         pairs=self.evidence()
         def observation(key,h):
             p=pairs.get(key);fail_if(p is None or p["field"] not in allowed,"Paired source photos missing or unauthorized")
+            fail_if(len({x["sha256"] for x in p["photos"].values()})!=2,"Whole and detail must be distinct original photographs")
             return {"pair":key,"date":p["date"],"height_mm":height(h),"evidence":{k:{"id":v["id"],"sha256":v["sha256"]} for k,v in p["photos"].items()}}
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -194,6 +195,8 @@ class Monitor:
                         key=pair_key(q["visit"],t["site"]);o=observation(key,None)
                         fail_if(date_only(o["date"])>date_only(q["deadline"]),"Observation is after decision deadline; escalate for review rather than credit timely completion")
                         fail_if(command.get("reference_checked") is not True,"Compare reference views before submitting")
+                        previous={v["sha256"] for x in t["observations"] for v in x["evidence"].values()}
+                        fail_if(any(v["sha256"] in previous for v in o["evidence"].values()),"Original photo reused from an earlier observation; new evidence required")
                         fail_if(any(o["pair"]==key for x in tracks.values() for o in x["observations"]),"Repeat evidence already linked")
                         e["observation"]={**o,"outcome":outcome}
                     else:e["observation"]={"outcome":outcome}
