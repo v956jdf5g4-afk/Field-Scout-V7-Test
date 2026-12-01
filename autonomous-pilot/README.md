@@ -1,3 +1,51 @@
+# Field Scout private synthetic prototype 0.10 — development only
+
+No real customer data, public deployment, paid APIs, automatic field-entry clearance, pesticide or fertilizer recommendations. This is a separate local test application, not a replacement for the deployed V7.3.0 app. Preserve all previous data and packages. The verified source ZIP contains no private records, secrets or installed environment.
+
+## Start a new synthetic trial on a PC
+
+Use Python 3.10+ (tested Python 3.11), and install `python -m pip install Pillow==11.1.0 shapely==2.1.2` in a separate virtual environment if practical. Unzip into a new directory. From that directory:
+
+```text
+python setup_private_trial.py NEW_TRIAL_DIRECTORY
+python launch.py --registry NEW_TRIAL_DIRECTORY/registry.sqlite3 --assignment-scopes NEW_TRIAL_DIRECTORY/scopes.json --data-dir NEW_TRIAL_DIRECTORY/data
+```
+
+The new trial uses invented ocean locations for **browser-emulated GPS only: never travel there**. The launcher opens the loopback private application, port 8766 by default, prints separate temporary owner/technician tokens and keeps data in the chosen directory. Stop the server to revoke the tokens. Keep roles in separate browser profiles or devices; a private collection profile cannot switch role or registry. No automatic migration. Use a new trial directory for each new registry and use a different browser profile for a different registry; do not clear an old browser profile to get around the enrollment guard. Browser local records and backups are not encrypted by this prototype; protect the device and storage. The legacy launcher remains available for the separate prior synthetic workflow.
+
+For a controlled physical test ONLY, the owner can explicitly choose a safe, permitted noncustomer test point: `python setup_private_trial.py NEW_DEVICE_TRIAL --test-center LAT LON --confirm-noncustomer-permitted`. This creates an invented polygon and two synthetic visits around that point locally, not a surveyed field, real access authorization or crop observation. Do not place markers or enter any crop area without independent permission and safe conditions. The first synthetic window is current, the second begins roughly two days later; do not accelerate a real agronomic decision for testing. The private LAN option requires the host's explicit RFC1918 IPv4 address and a trusted TLS certificate/key (`--private-lan-ip ... --tls-cert ... --tls-key ...`). Do not bypass certificate warnings, open router ports, or expose the server publicly. Physical iPhone Safari, camera, GPS, certificate trust and secure actual LAN transfer are still acceptance gates; automated emulation is not equivalent. A technician can report blocked access without a GPS fix.
+
+## Collect, review and monitor
+
+On the technician profile connect with the technician token, open an authorized visit and follow the one-photo-at-a-time tasks. A fresh GPS fix and current synthetic collection window are required at capture; an incorrect fix retains the pending picture for a retry. Preserve the original file. After collection synchronize. The office profile uses the owner token and can inspect images, record judgment linked to original evidence, and acknowledge technician help. The technician receives acknowledgment but never owner judgment. Synchronization is bounded, retry-safe full authorized replay, not optimized delta sync. Offline storage, camera file format compatibility, browser quota, and token/device protection require physical tests.
+
+After synchronization, open **Plant monitoring and repeat photography** from the private collector. It is an online-only page using the same registry/evidence archive. Register the marker using distinct original whole and detail images from one visit and UTC date; the owner reviews identity and may leave the species Unknown. Assign a later authorized visit at the identical site and geometry version before the decision deadline. Both reference and follow-up visits must be explicitly authorized for the technician; the system never grants reference access automatically. Record found/not found/moved/unsafe; owner explicitly confirms same-plant identity or rejects the match; only verified measurements generate descriptive mm/day. Retrieve/retire stations safely. This workflow does not establish a representative density estimate, growth prediction, herbicide resistance, or treatment recommendation. Monitoring commands require a connection; collected photos and help remain offline-first.
+
+## Independent recovery
+
+Keep immutable original records, server databases, scope configuration and private copies of device exports. Stop writes if practical. Create and independently verify a new three-store backup directory on a controlled separate drive:
+
+```text
+python private_backup.py create NEW_TRIAL_DIRECTORY/registry.sqlite3 NEW_TRIAL_DIRECTORY/data/private-evidence-092.sqlite3 NEW_BACKUP_DIRECTORY --monitor NEW_TRIAL_DIRECTORY/data/private-monitor-093.sqlite3
+python private_backup.py verify NEW_BACKUP_DIRECTORY
+```
+
+The backup includes registry, evidence and monitoring history; original photos and hashes and source links are verified. Scope file and device configuration are separate and should be stored securely with the backup documentation. No secrets bundled. Two-store v1 backups remain verifiable. Restore only to new copies and explicitly review role scopes. Never overwrite the active archive or replace a registry silently.
+
+For device exports, use **Export local synthetic backup** before changing devices. A local operator can recover unsynchronized records into a **new** verified evidence DB, preserving the original archive, registry, and JSON export:
+
+```text
+python private_recovery.py NEW_TRIAL_DIRECTORY/registry.sqlite3 NEW_TRIAL_DIRECTORY/data/private-evidence-092.sqlite3 DEVICE_EXPORT.json NEW_TRIAL_DIRECTORY/scopes.json RECOVERED_EVIDENCE.sqlite3
+```
+
+The role, immutable assignment history, evidence and current explicit scopes are checked. A technician-cached resolution cannot become an owner-created event: it must already exist identically on the server copy. Failure retains the incomplete recovery copy and never reports success. Review the new copy before selecting it in a separate trial data directory; never overwrite live data. This is a recovery-to-archive tool, not direct browser import. Then synchronize the approved restored archive to a fresh device profile.
+
+## Verification and limits
+
+The CI workflow runs the legacy and private synthetic logic and real Chromium integration tests, including cross-role scope, wrong-GPS refusal, offline reload, interrupted sync, linked monitoring, recovery and independent backups. See the run-specific BUILD_INFO.txt and QA_CHECKPOINT.md. Synthetic tests do not validate agronomy or real devices. The current public static roster in the separate existing app and live Supabase RLS have not been remediated. No real records may be imported until privacy, auth, device and field gates are satisfied. Production-grade remote identity, per-person access, revocation, browser storage encryption/management, larger-volume performance and weather/decision-support validation remain separate gates. Autonomous plant recognition has not passed; professional remote review remains the intended initial workflow.
+
+## Historical instructions — prior separate legacy workflow
+
 # Field Scout prototype 0.7 — local synthetic remote-review workflow
 
 **No real field data, production deployment, public server exposure or paid services.** Windows: unzip into a NEW directory, Python 3.10+ installed, double-click START_WINDOWS.cmd. The launcher creates isolated synthetic-data files, opens the stable loopback URL, and prints temporary owner/technician tokens. Do not use a different port for normal work; different browser origins have different local storage. No existing 0.5 archive is automatically migrated. Keep all prior files.
