@@ -1,6 +1,6 @@
 import base64,io,json,sqlite3,tempfile,threading,unittest,urllib.request,urllib.error
 from pathlib import Path
-from PIL import Image
+from PIL import Image,PngImagePlugin
 from archive import Archive,make_server
 from monitor import Monitor,MonitorError
 from test_archive import photo,pkg
@@ -12,7 +12,7 @@ NEXT="DEMO-A-2027-V2|S1"
 def pair(prefix,visit=1,site="S1",field="DEMO-A",year=2027):
     rows=[]
     for task,c in [("whole",(20,100,30)),("detail",(30,140,40))]:
-        b=io.BytesIO();Image.new("RGB",(600,600),c).save(b,format="PNG")
+        b=io.BytesIO();meta=PngImagePlugin.PngInfo();meta.add_text("synthetic_fixture",prefix+"-"+task);Image.new("RGB",(600,600),c).save(b,format="PNG",pnginfo=meta)
         r=photo(prefix+"-"+task,field=field,year=year,visit=visit,site=site,task=task)
         r.update(fixture=False,photo="data:image/png;base64,"+base64.b64encode(b.getvalue()).decode())
         rows.append(r)
@@ -109,6 +109,15 @@ class TestMonitor(unittest.TestCase):
         with self.assertRaises(MonitorError):self.register(track="T2",id="register-2",marker="FS-002")
         self.assertNotIn(KEY,self.m.view("technician",ALLOWED)["station_candidates"])
         self.assertNotIn("label",self.m.view("technician",ALLOWED)["tracks"][0])
+    def test_reused_prior_photo_rejected(self):
+        import hashlib
+        self.start();self.request()
+        # Deliberately replace only fictional later test bytes with a copied earlier image.
+        with sqlite3.connect(self.a.path) as db:
+            raw=db.execute("SELECT original FROM events WHERE id=?",("first-whole",)).fetchone()[0]
+            db.execute("UPDATE events SET original=?,sha256=? WHERE id=?",(raw,hashlib.sha256(raw).hexdigest(),"second-whole"))
+        with self.assertRaises(MonitorError):self.submit()
+        self.assertIsNone(self.track()["request"]["submitted"])
     def test_individual_image_scope(self):
         pair_meta=self.m.view("owner",ALLOWED)["pairs"][KEY]["photos"]["whole"]
         self.assertNotIn("image",pair_meta);self.assertTrue(pair_meta["image_available"])
