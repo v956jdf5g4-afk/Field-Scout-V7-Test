@@ -44,6 +44,7 @@ jobs:
       - run: python test_visit_proposals.py && python test_noaa_weather.py && python test_private_growth_report.py
       - run: python test_no_target.py && python test_no_target_browser.py
       - run: python test_sample_layout.py && python test_sampling_drafts.py
+      - run: python test_assignment_promotion.py
       - name: Package tested synthetic source only
         env:
           PILOT_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -56,13 +57,13 @@ jobs:
           files=git('ls-tree','-r','--name-only','HEAD','--','autonomous-pilot').decode().splitlines()
           allowed={'.py','.html','.js','.md','.txt','.json','.svg','.cmd','.scad'}
           if not files or any(Path(f).suffix.lower() not in allowed for f in files):raise ValueError('Unexpected file in synthetic package')
-          with zipfile.ZipFile(root/'Field_Scout_Prototype_0_13.zip','x',compression=zipfile.ZIP_DEFLATED) as z:
+          with zipfile.ZipFile(root/'Field_Scout_Prototype_0_14.zip','x',compression=zipfile.ZIP_DEFLATED) as z:
               for f in files:z.writestr(f.removeprefix('autonomous-pilot/'),git('show','HEAD:'+f))
               z.writestr('BUILD_INFO.txt','Tested merged checkout: '+git('rev-parse','HEAD').decode().strip()+'\nBranch head: '+os.environ['PILOT_HEAD']+'\nCI run: '+os.environ['GITHUB_RUN_ID']+'\nAll preceding CI steps passed. Synthetic only.\n')
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: verified-synthetic-private-0-13
-          path: Field_Scout_Prototype_0_13.zip
+          name: verified-synthetic-private-0-14
+          path: Field_Scout_Prototype_0_14.zip
           retention-days: 7
           if-no-files-found: error
