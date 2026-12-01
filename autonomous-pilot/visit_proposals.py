@@ -87,6 +87,7 @@ def scoped_summary(registry,evidence,allowed_visits,year,now,cadence_days,horizo
     Require scope over every historical visit of a proposed field; do not expose
     identifiers or data from unassigned visits. Scope is server configured.
     """
+    if type(year) is not int or not 1900<=year<=2200 or type(cadence_days) is not int or not 1<=cadence_days<=60 or type(horizon_days) is not int or not 1<=horizon_days<=60:raise ValueError("Invalid planning settings")
     scope=set(allowed_visits)
     permitted=registry.assignment_bundle(scope)["assignments"]
     fields={a["field"]["id"] for a in permitted if a["field"]["year"]==year}
@@ -102,7 +103,7 @@ def scoped_summary(registry,evidence,allowed_visits,year,now,cadence_days,horizo
     if not eligible:
         return {"format":"field-scout-scoped-plan-v1","rows":blocked,"cadence_days":cadence_days,"horizon_days":horizon_days,"warning":"No eligible scoped fields; no access or assignments changed."}
     p=propose(registry,evidence,year,now,cadence_days,horizon_days,eligible)
-    return {"format":"field-scout-scoped-plan-v1","rows":p["rows"]+blocked,"cadence_days":cadence_days,"horizon_days":horizon_days,"warning":p["warning"]}
+    return {"format":"field-scout-scoped-plan-v1","rows":[{k:v for k,v in row.items() if k!="geometryVersion"} for row in p["rows"]]+blocked,"cadence_days":cadence_days,"horizon_days":horizon_days,"warning":p["warning"]}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("registry",type=Path);p.add_argument("evidence",type=Path);p.add_argument("--year",type=int,required=True);p.add_argument("--now",required=True);p.add_argument("--cadence-days",type=int,required=True);p.add_argument("--horizon-days",type=int,required=True);p.add_argument("--field",action="append",required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args()
