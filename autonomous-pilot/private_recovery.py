@@ -21,7 +21,7 @@ def recover(registry,archive,export,destination,scopes):
         require(isinstance(row,dict) and row.get('visit') in history and row['visit'] in allowed,'Event outside explicitly authorized recovery scope; preserve export and obtain scope review')
         validate_event(row,registry);require(row['id'] not in seen,'Duplicate device event ID');seen.add(row['id']);require(p['role']=='owner' or row['type']!='review','Technician export contains owner judgment');prepared.append(row)
     source_counts=archive.verify();dest=Path(destination).resolve();archive.backup(dest);out=PrivateEvidence(dest,registry);added=0;replayed=0
-    for row in sorted(prepared,key=lambda x:x['type'] in ('review','resolved')):
+    for row in sorted(prepared,key=lambda x:2 if x['type'] in ('review','resolved') else 1 if x['type']=='no_target' else 0):
         if p['role']=='technician' and row['type']=='resolved':
             with out.db() as db:
                 old=db.execute('SELECT * FROM private_events WHERE id=?',(row['id'],)).fetchone();require(old is not None and canonical(out._unpack(old))==canonical(row),'Technician-cached resolution absent or conflicting; owner review required')
