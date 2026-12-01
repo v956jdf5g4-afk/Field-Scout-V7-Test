@@ -18,12 +18,14 @@ with tempfile.TemporaryDirectory() as tmp:
             for page in (tech,owner):page.on('pageerror',lambda e:errors.append(str(e)));page.goto(url);expect(page.locator('#status')).to_contain_text('Ready.')
             def connect(page,token):
                 page.locator('#token').fill(token);page.locator('#sync').click();expect(page.locator('#status')).to_contain_text('Sync complete:')
+            expect(tech.locator('#offlineReady')).to_contain_text('Offline app installed.',timeout=20000)
             connect(tech,'tech-token');expect(tech.get_by_text('1 authorized visits cached',exact=False)).to_be_visible();expect(tech.get_by_text(m['visits'][1]['id'],exact=False)).to_have_count(0)
             tech.get_by_role('button',name='Open assignment',exact=True).click()
             im=Image.new('RGB',(640,480));d=ImageDraw.Draw(im)
             for y in range(0,480,16):
                 for x in range(0,640,16):d.rectangle((x,y,x+15,y+15),fill=(20,70,30) if (x//16+y//16)%2 else (220,210,150))
             buf=io.BytesIO();im.save(buf,format='PNG');raw=buf.getvalue()
+            tech.locator('input[type=file]').set_input_files({'name':'test.heic','mimeType':'image/heic','buffer':b'unsupported'});expect(tech.locator('#status')).to_contain_text('Most Compatible');assert tech.evaluate('events.length')==0
             tech.locator('input[type=file]').set_input_files({'name':'test.png','mimeType':'image/png','buffer':raw});expect(tech.get_by_role('button',name='Verify location and save')).to_be_enabled();tech.locator('#monitorLink').click();expect(tech.locator('#status')).to_contain_text('Finish saving');assert tech.url.endswith('/private/')
             tc.set_geolocation({'latitude':site['latitude']+.01,'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Verify location and save').click();expect(tech.locator('#status')).to_contain_text('picture retained')
             tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Verify location and save').click();expect(tech.locator('#status')).to_contain_text('Original saved on this device.')

@@ -32,3 +32,5 @@ Use permitted noncustomer material and a printed R0 station/scale, after checkin
 ## Record results
 
 For each check record PASS, FAIL or BLOCKED, actual phone model/iOS, time, and observation. Share only noncustomer screenshots or logs with credentials/location details redacted. A test is not passed based solely on desktop Chromium emulation. The AI is responsible for troubleshooting, correcting defects, test reruns and documenting verified outcomes. The owner is responsible for physical handling, selecting a permitted location, and factual observations.
+
+0.17 candidate: use start_trial.py to combine setup and launch. Verify offline shell indicator and successful assignment enrollment before disconnecting. For initial iPhone trial select Camera > Formats > Most Compatible; keep any HEIC originals. Do not claim native HEIC support.
