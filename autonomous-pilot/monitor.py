@@ -100,8 +100,8 @@ class Monitor:
         if role=="technician":
             # Only pairs for requested repeat visits, and reference views already scoped above.
             keys={pair_key(t["request"]["visit"],t["site"]) for t in active};permitted={k:p for k,p in permitted.items() if k in keys}
-        used={o["pair"] for t in tracks.values() for o in t["observations"]}
-        return {"role":role,"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
+        used={o["pair"] for t in tracks.values() for o in t["observations"]}|{pair_key(t["request"]["visit"],t["site"]) for t in tracks.values() if t["request"]}
+        return {"role":role,"visits":[{"id":v["id"],"field":v["fieldId"],"year":v["year"],"geometryVersion":v["geometryVersion"],"due":v["due"][:10],"sites":[s["id"] for s in v["sites"]]} for v in VISITS.values() if role=="owner" and v["safe"] and v["fieldId"] in allowed],"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
     def apply(self,command,role,allowed):
         fail_if(role not in ("owner","technician") or not isinstance(command,dict),"Invalid role or command")
         cid=command.get("id");tid=command.get("track");action=command.get("action")
@@ -124,7 +124,7 @@ class Monitor:
                 key=command.get("pair");o=observation(key,command.get("height_mm"));p=pairs[key];marker=command.get("marker")
                 fail_if(not valid_id(marker),"Enter unique station ID")
                 fail_if(any(x["marker"]==marker for x in tracks.values()),"Station ID has already been allocated")
-                fail_if(any(o["pair"]==key for x in tracks.values() for o in x["observations"]),"Photo pair already assigned to a plant track")
+                fail_if(any(o["pair"]==key for x in tracks.values() for o in x["observations"]) or any(x["request"] and x["request"]["visit"]==p["visit"] and x["site"]==p["site"] for x in tracks.values()),"Photo pair already assigned or reserved for a repeat visit")
                 fail_if(command.get("same_plant_views") is not True,"Confirm both views depict the same plant")
                 e.update(marker=marker,field=p["field"],year=p["year"],geometryVersion=p["geometryVersion"],site=p["site"],label=label(command.get("label")),observation=o)
             else:
@@ -137,6 +137,7 @@ class Monitor:
                     fail_if(q is not None,"Resolve existing follow-up first")
                     v=VISITS.get(command.get("visit"));last=t["observations"][-1];deadline=date_only(command.get("deadline"))
                     fail_if(not v or not v["safe"] or v["fieldId"]!=t["field"] or v["year"]!=t["year"] or v["geometryVersion"]!=t["geometryVersion"] or not any(s["id"]==t["site"] for s in v["sites"]),"Invalid repeat visit or clearance")
+                    fail_if(any(x["id"]!=tid and (any(o["pair"]==pair_key(v["id"],t["site"]) for o in x["observations"]) or (x["request"] and x["request"]["visit"]==v["id"] and x["site"]==t["site"])) for x in tracks.values()),"Repeat photo pair already reserved or assigned")
                     due=date_only(v["due"][:10])
                     fail_if(due<=date_only(last["date"]) or due>deadline,"Revisit must be later and before decision deadline; escalate instead of waiting")
                     e.update(visit=v["id"],due=due.isoformat(),deadline=deadline.isoformat(),instruction="Find the numbered station. Compare reference images. Photograph the same plant, or report that it cannot be located. Never enter without confirmed clearance.")
