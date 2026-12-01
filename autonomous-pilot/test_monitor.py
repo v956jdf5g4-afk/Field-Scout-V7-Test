@@ -49,7 +49,7 @@ class TestMonitor(unittest.TestCase):
         with self.assertRaises(MonitorError):self.start(track="T2",id="start-2",pair="DEMO-B-2027-V1|S1")
     def test_tech_permissions(self):
         self.start();self.request()
-        t=self.m.view("technician",{"DEMO-A"});self.assertEqual(len(t["tracks"]),1);self.assertNotIn("label",t["tracks"][0]);self.assertNotIn("deadline",t["tracks"][0]["request"]);self.assertEqual(t["history"],[]);self.assertEqual(set(t["pairs"]),{NEXT})
+        t=self.m.view("technician",{"DEMO-A"});self.assertEqual(len(t["tracks"]),1);self.assertNotIn("label",t["tracks"][0]);self.assertNotIn("deadline",t["tracks"][0]["request"]);self.assertEqual(t["history"],[]);self.assertEqual(set(t["pairs"]),{NEXT,"DEMO-A-2028-V1|S1"});self.assertEqual(t["station_candidates"],["DEMO-A-2028-V1|S1"])
         self.assertEqual(self.m.view("technician",{"DEMO-B"})["tracks"],[])
         with self.assertRaises(MonitorError):self.apply("label","technician",label="Kochia",confirmed=True)
         with self.assertRaises(MonitorError):self.submit(allowed={"DEMO-B"})
@@ -82,6 +82,33 @@ class TestMonitor(unittest.TestCase):
         self.start()
         with sqlite3.connect(self.a.path) as db:db.execute("UPDATE events SET original=? WHERE id=?", (b"corrupt","first-whole"))
         with self.assertRaises(MonitorError):self.m.view("owner",ALLOWED)
+    def register(self,**kwargs):return self.apply("register","technician",**({"pair":KEY,"marker":"FS-001","same_plant_views":True,"permission_and_placement":True}|kwargs))
+    def test_registration_and_owner_review(self):
+        with self.assertRaises(MonitorError):self.register(permission_and_placement=False)
+        self.register();self.assertTrue(self.track()["initial_review_pending"]);self.assertEqual(self.track()["station_status"],"installed_reported")
+        with self.assertRaises(MonitorError):self.request()
+        with self.assertRaises(MonitorError):self.apply("label",label="Kochia",confirmed=True)
+        with self.assertRaises(MonitorError):self.apply("initial_review",label="Unknown",confirmed=False,height_mm=10)
+        self.apply("initial_review",label="Unknown",confirmed=True,height_mm=10);self.assertFalse(self.track()["initial_review_pending"])
+        self.request();self.submit();self.apply("match",same=True,confirmed=True,height_mm=45);self.assertEqual(self.track()["observed_mm_per_day"],5)
+    def test_registered_station_retrieval(self):
+        self.register();self.apply("initial_review",label="Unknown",confirmed=True)
+        with self.assertRaises(MonitorError):self.apply("retire",retrieved=True)
+        self.request()
+        with self.assertRaises(MonitorError):self.apply("retrieve","technician",marker="FS-001",retrieved=True)
+        self.apply("cancel",reason="Treatment before next visit")
+        with self.assertRaises(MonitorError):self.apply("retrieve","technician",marker="FS-002",retrieved=True)
+        self.apply("retrieve","technician",marker="FS-001",retrieved=True);self.assertEqual(self.track()["station_status"],"retrieved_reported")
+        with self.assertRaises(MonitorError):self.request(id="request-2")
+        self.apply("retire",retrieved=True);self.assertFalse(self.track()["active"])
+        self.assertEqual(self.m.view("technician",ALLOWED)["tracks"],[])
+    def test_station_registration_permissions(self):
+        with self.assertRaises(MonitorError):self.register(allowed={"DEMO-B"})
+        with self.assertRaises(MonitorError):self.apply("register",pair=KEY,marker="FS-001",same_plant_views=True,permission_and_placement=True)
+        self.register()
+        with self.assertRaises(MonitorError):self.register(track="T2",id="register-2",marker="FS-002")
+        self.assertNotIn(KEY,self.m.view("technician",ALLOWED)["station_candidates"])
+        self.assertNotIn("label",self.m.view("technician",ALLOWED)["tracks"][0])
     def test_http(self):
         s=make_server(self.a,"owner","tech",monitor=self.m);t=threading.Thread(target=s.serve_forever,daemon=True);t.start();url=f"http://127.0.0.1:{s.server_port}"
         def get(token,path="/api/monitor",data=None):
