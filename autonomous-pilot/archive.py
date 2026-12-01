@@ -227,6 +227,18 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 try:self.reply(200,{**assignment_registry.assignment_bundle(scopes[auth[0]]),'role':auth[0],'instanceId':instance_id})
                 except (ValueError,sqlite3.Error):self.reply(409,{'error':'Assigned snapshot unavailable or inconsistent'})
                 return
+            if parsed.path=='/api/private/plan' and private_evidence is not None:
+                auth=self.auth()
+                if not auth:return
+                if auth[0]!='owner':self.reply(403,{'error':'Owner access required'});return
+                try:
+                    q=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=3)
+                    if set(q)!={'year','cadence','horizon'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,4}',v[0]) for v in q.values()):raise Rejected('Invalid planning settings')
+                    from visit_proposals import scoped_summary
+                    now=datetime.datetime.now(datetime.timezone.utc).isoformat()
+                    self.reply(200,scoped_summary(assignment_registry,private_evidence,scopes['owner'],int(q['year'][0]),now,int(q['cadence'][0]),int(q['horizon'][0])))
+                except (ValueError,TypeError,sqlite3.Error):self.reply(409,{'error':'Planning unavailable; verify settings, source records and assignment scope'})
+                return
             if parsed.path=='/api/private/page' and private_evidence is not None:
                 auth=self.auth()
                 if not auth:return
