@@ -1,0 +1,173 @@
+"""Synthetic remote review and repeat-plant tracking. Separate append-only SQLite ledger.
+No AI dependency, real data, external calls, automatic identification or treatment advice.
+The underlying 0.5 photo archive is read-only to this module.
+"""
+import hashlib, json, sqlite3, uuid, math, datetime, re
+from pathlib import Path
+from contextlib import closing, contextmanager
+from mission_manifest import VISITS, stamp
+
+class MonitorError(ValueError):pass
+def canonical(x):return json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False)
+def valid_id(x):return isinstance(x,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}",x) is not None
+def fail_if(condition,msg):
+    if condition:raise MonitorError(msg)
+def label(x):
+    fail_if(not isinstance(x,str) or len(x.strip())>120 or not x.strip(),"Enter a species name or Unknown")
+    return x.strip()
+def height(x):
+    if x is None:return None
+    fail_if(type(x) not in (int,float) or not math.isfinite(x) or not 0<=x<=3000,"Height must be measured in mm (0–3000)")
+    return x
+def date_only(x):
+    try:
+        d=datetime.date.fromisoformat(x)
+        if d.isoformat()!=x:raise ValueError()
+        return d
+    except (TypeError,ValueError):raise MonitorError("Use YYYY-MM-DD")
+def pair_key(visit,site):return visit+"|"+site
+
+class Monitor:
+    def __init__(self,archive_path,ledger_path):
+        self.archive=Path(archive_path).resolve(strict=True);self.path=Path(ledger_path).resolve()
+        fail_if(self.archive==self.path,"Separate monitoring ledger required")
+        with self.db() as db:
+            version=db.execute("PRAGMA user_version").fetchone()[0]
+            tables={x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            fail_if((tables and (version!=71 or tables!={"monitor_events"})) or version not in (0,71),"Unrecognized ledger; preserve existing file")
+            db.execute("CREATE TABLE IF NOT EXISTS monitor_events(seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL)")
+            db.execute("PRAGMA user_version=71")
+    @contextmanager
+    def db(self):
+        with closing(sqlite3.connect(self.path,timeout=10)) as db:
+            with db:yield db
+    def evidence(self):
+        """Complete paired photos, verified original digests and manifest context.
+        This does NOT establish that both images depict the same plant.
+        """
+        import base64
+        pairs={}
+        with closing(sqlite3.connect(self.archive.as_uri()+"?mode=ro",uri=True)) as db:
+            db.row_factory=sqlite3.Row
+            fail_if(db.execute("PRAGMA user_version").fetchone()[0]!=5,"Expected synthetic photo archive 0.5")
+            db.execute("BEGIN")
+            for r in db.execute("SELECT id,metadata,mime,original,sha256 FROM events WHERE type='photo'"):
+                m=json.loads(r["metadata"]);task=m.get("task")
+                if task not in ("whole","detail"):continue
+                fail_if(not isinstance(r["original"],bytes) or hashlib.sha256(r["original"]).hexdigest()!=r["sha256"],"Corrupt source image; review blocked")
+                v=VISITS.get(m.get("visit"))
+                fail_if(not v or m["field"]!=v["fieldId"] or m["year"]!=v["year"] or m["geometryVersion"]!=v["geometryVersion"] or not any(s["id"]==m["site"] for s in v["sites"]),"Source context invalid")
+                key=pair_key(m["visit"],m["site"])
+                p=pairs.setdefault(key,{"key":key,"field":m["field"],"year":m["year"],"geometryVersion":m["geometryVersion"],"visit":m["visit"],"site":m["site"],"date":v["due"][:10],"photos":{}})
+                fail_if(task in p["photos"],"Duplicate view")
+                # SVG fixtures are never displayed in this separate dashboard.
+                image=None if r["mime"] not in ("image/jpeg","image/png","image/webp","image/gif") else "data:"+r["mime"]+";base64,"+base64.b64encode(r["original"]).decode("ascii")
+                p["photos"][task]={"id":r["id"],"sha256":r["sha256"],"fixture":m["fixture"],"image":image}
+        return {k:p for k,p in pairs.items() if set(p["photos"])=={"whole","detail"}}
+    def replay(self,db):
+        tracks={};events=[]
+        for seq,ident,payload in db.execute("SELECT seq,id,payload FROM monitor_events ORDER BY seq"):
+            e=json.loads(payload);events.append(e);kind=e["action"];tid=e["track"]
+            if kind=="start":
+                tracks[tid]={"id":tid,"marker":e["marker"],"field":e["field"],"year":e["year"],"geometryVersion":e["geometryVersion"],"site":e["site"],"label":e["label"],"observations":[e["observation"]],"request":None,"active":True}
+            else:
+                t=tracks[tid]
+                if kind=="label":t["label"]=e["label"]
+                elif kind=="request":t["request"]={"visit":e["visit"],"due":e["due"],"deadline":e["deadline"],"instruction":e["instruction"],"submitted":None}
+                elif kind=="submit":t["request"]["submitted"]=e["observation"]
+                elif kind=="match":
+                    if e["same"] is True:t["observations"].append(e["observation"])
+                    t["request"]=None
+                elif kind=="cancel":t["request"]=None
+                elif kind=="retire":t["active"]=False
+        return tracks,events
+    def view(self,role,allowed):
+        fail_if(role not in ("owner","technician"),"Invalid role")
+        pairs=self.evidence()
+        with self.db() as db:tracks,events=self.replay(db)
+        active=[]
+        for t in tracks.values():
+            if t["field"] not in allowed:continue
+            if role=="technician":
+                if not t["active"] or not t["request"]:continue
+                # Do not disclose consultant labels, deadlines, reasoning or judgment history.
+                q=t["request"];active.append({"id":t["id"],"marker":t["marker"],"field":t["field"],"year":t["year"],"site":t["site"],"reference":pairs.get(t["observations"][-1]["pair"]),"request":{"visit":q["visit"],"due":q["due"],"instruction":q["instruction"],"submitted":q["submitted"] is not None}})
+            else:
+                last=t["observations"][-1];first=t["observations"][0];days=(date_only(last["date"])-date_only(first["date"])).days
+                growth=(last["height_mm"]-first["height_mm"])/days if days>0 and first["height_mm"] is not None and last["height_mm"] is not None else None
+                active.append({**t,"observed_mm_per_day":growth,"growth_basis":"synthetic dates; owner-entered measurements only"})
+        permitted={k:p for k,p in pairs.items() if p["field"] in allowed}
+        if role=="technician":
+            # Only pairs for requested repeat visits, and reference views already scoped above.
+            keys={pair_key(t["request"]["visit"],t["site"]) for t in active};permitted={k:p for k,p in permitted.items() if k in keys}
+        used={o["pair"] for t in tracks.values() for o in t["observations"]}
+        return {"role":role,"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
+    def apply(self,command,role,allowed):
+        fail_if(role not in ("owner","technician") or not isinstance(command,dict),"Invalid role or command")
+        cid=command.get("id");tid=command.get("track");action=command.get("action")
+        fail_if(not valid_id(cid) or not valid_id(tid),"Invalid event or track ID")
+        fail_if(action not in ("start","label","request","submit","match","cancel","retire"),"Unknown action")
+        fail_if((role=="technician")!=(action=="submit"),"Role denied")
+        pairs=self.evidence()
+        def observation(key,h):
+            p=pairs.get(key);fail_if(p is None or p["field"] not in allowed,"Paired source photos missing or unauthorized")
+            return {"pair":key,"date":p["date"],"height_mm":height(h),"evidence":{k:{"id":v["id"],"sha256":v["sha256"]} for k,v in p["photos"].items()}}
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old=db.execute("SELECT payload FROM monitor_events WHERE id=?",(cid,)).fetchone()
+            fingerprint=hashlib.sha256(canonical(command).encode()).hexdigest()
+            if old:
+                prior=json.loads(old[0]);fail_if(prior["fingerprint"]!=fingerprint or prior["role"]!=role or prior["field"] not in allowed,"Conflicting event ID");return {"added":0}
+            tracks,_=self.replay(db);t=tracks.get(tid);e={"id":cid,"track":tid,"action":action,"role":role,"fingerprint":fingerprint}
+            if action=="start":
+                fail_if(t is not None,"Track already exists")
+                key=command.get("pair");o=observation(key,command.get("height_mm"));p=pairs[key];marker=command.get("marker")
+                fail_if(not valid_id(marker),"Enter unique station ID")
+                fail_if(any(x["marker"]==marker for x in tracks.values()),"Station ID has already been allocated")
+                fail_if(any(o["pair"]==key for x in tracks.values() for o in x["observations"]),"Photo pair already assigned to a plant track")
+                fail_if(command.get("same_plant_views") is not True,"Confirm both views depict the same plant")
+                e.update(marker=marker,field=p["field"],year=p["year"],geometryVersion=p["geometryVersion"],site=p["site"],label=label(command.get("label")),observation=o)
+            else:
+                fail_if(t is None or t["field"] not in allowed or not t["active"],"Unknown or inactive track")
+                e["field"]=t["field"];q=t["request"]
+                if action=="label":
+                    fail_if(command.get("confirmed") is not True,"Professional confirmation required")
+                    e["label"]=label(command.get("label"))
+                elif action=="request":
+                    fail_if(q is not None,"Resolve existing follow-up first")
+                    v=VISITS.get(command.get("visit"));last=t["observations"][-1];deadline=date_only(command.get("deadline"))
+                    fail_if(not v or not v["safe"] or v["fieldId"]!=t["field"] or v["year"]!=t["year"] or v["geometryVersion"]!=t["geometryVersion"] or not any(s["id"]==t["site"] for s in v["sites"]),"Invalid repeat visit or clearance")
+                    due=date_only(v["due"][:10])
+                    fail_if(due<=date_only(last["date"]) or due>deadline,"Revisit must be later and before decision deadline; escalate instead of waiting")
+                    e.update(visit=v["id"],due=due.isoformat(),deadline=deadline.isoformat(),instruction="Find the numbered station. Compare reference images. Photograph the same plant, or report that it cannot be located. Never enter without confirmed clearance.")
+                elif action=="submit":
+                    fail_if(not q or q["submitted"] is not None,"No outstanding repeat assignment")
+                    outcome=command.get("outcome")
+                    fail_if(outcome not in ("found","not_found","station_moved","unsafe"),"Select follow-up outcome")
+                    fail_if(command.get("marker")!=t["marker"],"Station ID mismatch")
+                    if outcome=="found":
+                        key=pair_key(q["visit"],t["site"]);o=observation(key,None)
+                        fail_if(command.get("reference_checked") is not True,"Compare reference views before submitting")
+                        fail_if(any(o["pair"]==key for x in tracks.values() for o in x["observations"]),"Repeat evidence already linked")
+                        e["observation"]={**o,"outcome":outcome}
+                    else:e["observation"]={"outcome":outcome}
+                elif action=="match":
+                    fail_if(not q or not q["submitted"],"No repeat evidence to review")
+                    same=command.get("same");fail_if(type(same) is not bool,"Explicit identity decision required")
+                    submitted=q["submitted"];e["same"]=same
+                    if same:
+                        fail_if(submitted.get("outcome")!="found" or command.get("confirmed") is not True,"Cannot confirm unmatched plant")
+                        o=observation(submitted["pair"],command.get("height_mm"))
+                        fail_if(o["evidence"]!=submitted["evidence"],"Source evidence changed")
+                        fail_if(any(o["pair"]==x["pair"] for tr in tracks.values() for x in tr["observations"]),"Repeat evidence already linked")
+                        e["observation"]=o
+                    else:e["observation"]=submitted
+                elif action=="cancel":
+                    fail_if(not q,"No outstanding assignment")
+                    fail_if(not isinstance(command.get("reason"),str) or not command["reason"].strip() or len(command["reason"])>500,"Cancellation reason required")
+                    e["reason"]=command["reason"]
+                elif action=="retire":
+                    fail_if(q is not None,"Resolve outstanding assignment before retirement")
+                    fail_if(command.get("retrieved") is not True,"Confirm marker retrieval or record unresolved status instead")
+            db.execute("INSERT INTO monitor_events(id,payload) VALUES(?,?)",(cid,canonical(e)))
+            return {"added":1}
