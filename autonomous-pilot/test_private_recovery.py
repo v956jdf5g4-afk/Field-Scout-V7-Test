@@ -28,6 +28,11 @@ class Recovery(unittest.TestCase):
         z=event(self.m,ident='Z1',kind='resolved')|{'target':'H1'};x=copy.deepcopy(self.export);x['events'].append(z)
         with self.assertRaises(EvidenceError):recover(self.r,self.a,x,self.root/'incomplete.sqlite',self.scopes)
         self.assertEqual(self.a.verify(),{'events':0,'photos':0});self.a.ingest(package(x['events'][1]),'technician',set(self.scopes['technician']));self.a.ingest(package(z),'owner',set(self.scopes['owner']));out=recover(self.r,self.a,x,self.root/'complete.sqlite',self.scopes);self.assertEqual((out['added'],out['already_archived']),(1,2))
+    def test_device_bound_recovery_requires_explicit_scope(self):
+        x=copy.deepcopy(self.export);x['profile']['deviceId']='D-TEST';dst=self.root/'device-recovered.sqlite'
+        with self.assertRaises(EvidenceError):recover(self.r,self.a,x,dst,self.scopes)
+        with self.assertRaises(EvidenceError):recover(self.r,self.a,x,dst,self.scopes,device_scope=[])
+        out=recover(self.r,self.a,x,dst,self.scopes,device_scope=[self.v['id']]);self.assertEqual(out['added'],2)
     def test_three_store_backup(self):
         key=pairs(self.a,self.m,self.v);mon=PrivateMonitor(self.a,self.root/'monitor.sqlite');mon.apply({'id':'R1','track':'T1','action':'register','pair':key,'marker':'M1','same_plant_views':True,'permission_and_placement':True},'technician',set(self.scopes['technician']));before=[x.read_bytes() for x in (self.r.path,self.a.path,mon.path)];dest=self.root/'bundle';result=create(self.r,self.a,dest,mon);self.assertEqual(result['counts']['monitor'],{'tracks':1,'events':1,'active':1});self.assertEqual(verify(dest),result);self.assertEqual([x.read_bytes() for x in (self.r.path,self.a.path,mon.path)],before)
         with (dest/'monitor.sqlite3').open('ab') as f:f.write(b'corrupt')
