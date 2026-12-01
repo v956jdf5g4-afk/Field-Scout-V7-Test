@@ -37,7 +37,8 @@ jobs:
       - run: python test_backup_bundle.py && python test_launcher.py
       - run: python test_bounded_sync.py && python test_geometry.py && python test_transport.py
       - run: python test_sync_browser.py
-      - run: python test_private_registry.py && python test_assignment_access.py
+      - run: python test_private_registry.py && python test_assignment_access.py && python test_private_evidence.py && python test_private_backup.py && python test_private_api.py
+      - run: python test_private_browser.py
       - name: Package tested synthetic source only
         env:
           PILOT_HEAD: ${{ github.event.pull_request.head.sha }}
