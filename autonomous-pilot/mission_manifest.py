@@ -3,6 +3,7 @@ Not an operational field roster or safety authorization. Shared browser/server t
 """
 import json,math,datetime
 from pathlib import Path
+from geometry import assign_fix
 R=6371008.8;RAD=math.pi/180
 TASK_IDS=('ground','whole','detail')
 BASE=[('DEMO-A','Soybeans',95,True,'exception'),('DEMO-B','Corn',65,True,'routine'),('DEMO-C','Wheat',99,False,'blocked')]
@@ -51,9 +52,8 @@ def verify_location(row,v,site):
     if not -180<=lon<=180 or not -90<=lat<=90 or not 0<a<=25:return False
     age=stamp(row['at'])-t/1000
     if not 0<=age<=30:return False
-    f=next(x for x in MANIFEST['fields'] if x['id']==v['fieldId'] and x['year']==v['year'] and x['geometryVersion']==v['geometryVersion']);ring=f['geometry']['coordinates'][0];xs=[q[0] for q in ring];ys=[q[1] for q in ring];m=a+2
-    if not min(xs)<lon<max(xs) or not min(ys)<lat<max(ys):return False
-    if min((lon-min(xs))*R*RAD*math.cos(lat*RAD),(max(xs)-lon)*R*RAD*math.cos(lat*RAD),(lat-min(ys))*R*RAD,(max(ys)-lat)*R*RAD)<=m:return False
+    assigned=assign_fix(p,MANIFEST['fields'],v['year'],stamp(row['at'])*1000)
+    if assigned.get('state')!='assigned' or assigned.get('fieldId')!=v['fieldId'] or assigned.get('geometryVersion')!=v['geometryVersion']:return False
     return distance(lon,lat,site)+a<=site['radiusM']
 
 def photo_key(row):return '|'.join(row[k] for k in ('visit','site','task'))
