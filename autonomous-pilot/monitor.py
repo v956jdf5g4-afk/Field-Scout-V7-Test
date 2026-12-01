@@ -28,18 +28,21 @@ def date_only(x):
 def pair_key(visit,site):return visit+"|"+site
 
 class Monitor:
-    def __init__(self,archive_path,ledger_path):
-        self.archive=Path(archive_path).resolve(strict=True);self.path=Path(ledger_path).resolve()
+    def __init__(self,archive_path,ledger_path,read_only=False):
+        self.archive=Path(archive_path).resolve(strict=True);self.path=Path(ledger_path).resolve(strict=read_only);self.read_only=read_only
         fail_if(self.archive==self.path,"Separate monitoring ledger required")
         with self.db() as db:
             version=db.execute("PRAGMA user_version").fetchone()[0]
             tables={x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             fail_if((tables and (version!=71 or tables!={"monitor_events"})) or version not in (0,71),"Unrecognized ledger; preserve existing file")
-            db.execute("CREATE TABLE IF NOT EXISTS monitor_events(seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL)")
-            db.execute("PRAGMA user_version=71")
+            if read_only:
+                fail_if(version!=71 or tables!={"monitor_events"},"Unrecognized read-only ledger")
+            else:
+                db.execute("CREATE TABLE IF NOT EXISTS monitor_events(seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, payload TEXT NOT NULL)")
+                db.execute("PRAGMA user_version=71")
     @contextmanager
     def db(self):
-        with closing(sqlite3.connect(self.path,timeout=10)) as db:
+        with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=10) if self.read_only else sqlite3.connect(self.path,timeout=10)) as db:
             with db:yield db
     def evidence(self):
         """Complete paired photos, verified original digests and manifest context.
@@ -139,6 +142,7 @@ class Monitor:
             keys=set(station_candidates)|{pair_key(t["request"]["visit"],t["site"]) for t in active if t["request"]};permitted={k:p for k,p in permitted.items() if k in keys}
         return {"role":role,"station_candidates":station_candidates,"visits":[{"id":v["id"],"field":v["fieldId"],"year":v["year"],"geometryVersion":v["geometryVersion"],"due":v["due"][:10],"sites":[s["id"] for s in v["sites"]]} for v in VISITS.values() if role=="owner" and v["safe"] and v["fieldId"] in allowed],"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
     def apply(self,command,role,allowed):
+        fail_if(self.read_only,"Ledger is read-only")
         fail_if(role not in ("owner","technician") or not isinstance(command,dict),"Invalid role or command")
         cid=command.get("id");tid=command.get("track");action=command.get("action")
         fail_if(not valid_id(cid) or not valid_id(tid),"Invalid event or track ID")
