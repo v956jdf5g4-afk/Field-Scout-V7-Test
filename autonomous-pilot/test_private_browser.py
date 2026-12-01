@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
             tech.get_by_role('button',name='Open assignment',exact=True).click();expect(tech.get_by_text('Sampling point S1 · whole',exact=True)).to_be_visible()
             tech.get_by_label('Why can you not complete this task?').fill('Need assistance from safe location');tech.get_by_role('button',name='Save help request').click();expect(tech.locator('#status')).to_contain_text('Help saved on this device.')
             tc.set_offline(False);connect(tech,'tech-token');assert a.verify()=={'events':2,'photos':1}
-            connect(owner,'owner-token');expect(owner.get_by_text('Assistance: Need assistance from safe location')).to_be_visible()
+            connect(owner,'owner-token');expect(owner.get_by_text('Assistance: Need assistance from safe location')).to_be_visible();expect(owner.get_by_role('heading',name='Priority review queue')).to_be_visible();expect(owner.get_by_text('Help requested — '+v['fieldId'],exact=False)).to_be_visible()
             owner.get_by_role('button',name='View ground photograph').first.click();expect(owner.locator('img')).to_have_count(1)
             owner.get_by_label('Professional judgment (not a treatment authorization)').first.fill('Synthetic owner judgment');owner.get_by_role('button',name='Save judgment',exact=True).first.click();expect(owner.locator('#status')).to_contain_text('Judgment saved')
             owner.get_by_role('button',name='Record help reviewed').first.click();expect(owner.locator('#status')).to_contain_text('Resolution saved');connect(owner,'owner-token');assert a.verify()=={'events':4,'photos':1}
