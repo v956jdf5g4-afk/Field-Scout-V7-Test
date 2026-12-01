@@ -110,7 +110,7 @@ class Monitor:
         for t in tracks.values():
             if t["field"] not in allowed:continue
             if role=="technician":
-                if not t["active"]:continue
+                if not t["active"] or (not t["request"] and t["station_status"]=="synthetic_unverified"):continue
                 # Do not disclose consultant labels, deadlines, reasoning or judgment history.
                 q=t["request"];active.append({"id":t["id"],"marker":t["marker"],"field":t["field"],"year":t["year"],"site":t["site"],"station_status":t["station_status"],"initial_review_pending":t["initial_review_pending"],"reference":pairs.get(t["observations"][-1]["pair"]),"request":{"visit":q["visit"],"due":q["due"],"instruction":q["instruction"],"submitted":q["submitted"] is not None} if q else None})
             else:
@@ -119,7 +119,10 @@ class Monitor:
                 active.append({**t,"observed_mm_per_day":growth,"growth_basis":"synthetic dates; owner-entered measurements only"})
         permitted={k:p for k,p in pairs.items() if p["field"] in allowed}
         used={o["pair"] for t in tracks.values() for o in t["observations"]}|{pair_key(t["request"]["visit"],t["site"]) for t in tracks.values() if t["request"]}
-        return {"role":role,"station_candidates":[k for k in permitted if k not in used] if role=="technician" else [],"visits":[{"id":v["id"],"field":v["fieldId"],"year":v["year"],"geometryVersion":v["geometryVersion"],"due":v["due"][:10],"sites":[s["id"] for s in v["sites"]]} for v in VISITS.values() if role=="owner" and v["safe"] and v["fieldId"] in allowed],"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
+        station_candidates=[k for k in permitted if k not in used] if role=="technician" else []
+        if role=="technician":
+            keys=set(station_candidates)|{pair_key(t["request"]["visit"],t["site"]) for t in active if t["request"]};permitted={k:p for k,p in permitted.items() if k in keys}
+        return {"role":role,"station_candidates":station_candidates,"visits":[{"id":v["id"],"field":v["fieldId"],"year":v["year"],"geometryVersion":v["geometryVersion"],"due":v["due"][:10],"sites":[s["id"] for s in v["sites"]]} for v in VISITS.values() if role=="owner" and v["safe"] and v["fieldId"] in allowed],"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
     def apply(self,command,role,allowed):
         fail_if(role not in ("owner","technician") or not isinstance(command,dict),"Invalid role or command")
         cid=command.get("id");tid=command.get("track");action=command.get("action")
