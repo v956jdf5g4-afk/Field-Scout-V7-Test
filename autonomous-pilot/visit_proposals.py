@@ -82,6 +82,28 @@ def propose(registry,evidence,year,now,cadence_days,horizon_days,selected_fields
         draft=validate_manifest(payload)
     return {"format":"field-scout-visit-proposal-v1","registry_id":registry.identity(),"generated_at":iso(start),"year":year,"cadence_days":cadence_days,"horizon_days":horizon_days,"rows":rows,"draft_snapshot":draft,"warning":"Synthetic planning only. Explicit cadence is a scheduling assumption, not an agronomic optimum. No registry, evidence, scope or safety changes performed."}
 
+def scoped_summary(registry,evidence,allowed_visits,year,now,cadence_days,horizon_days):
+    """Owner API: return summary rows only, never full registry or draft geometry.
+    Require scope over every historical visit of a proposed field; do not expose
+    identifiers or data from unassigned visits. Scope is server configured.
+    """
+    scope=set(allowed_visits)
+    permitted=registry.assignment_bundle(scope)["assignments"]
+    fields={a["field"]["id"] for a in permitted if a["field"]["year"]==year}
+    # Omitted/hidden visits must not affect exposed identifiers or scheduling decisions.
+    eligible=set(fields)
+    with registry.db() as db:
+        for row in db.execute("SELECT id,payload FROM visits"):
+            v=json.loads(row["payload"])
+            if v["year"]==year and v["fieldId"] in fields and row["id"] not in scope:
+                eligible.discard(v["fieldId"])
+    # All proposal fields must have complete owner scope; no geometry is returned.
+    blocked=[{"field":x,"year":year,"state":"scope_review","reason":"Complete field assignment scope required for recurring planning"} for x in sorted(fields-eligible)]
+    if not eligible:
+        return {"format":"field-scout-scoped-plan-v1","rows":blocked,"cadence_days":cadence_days,"horizon_days":horizon_days,"warning":"No eligible scoped fields; no access or assignments changed."}
+    p=propose(registry,evidence,year,now,cadence_days,horizon_days,eligible)
+    return {"format":"field-scout-scoped-plan-v1","rows":p["rows"]+blocked,"cadence_days":cadence_days,"horizon_days":horizon_days,"warning":p["warning"]}
+
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("registry",type=Path);p.add_argument("evidence",type=Path);p.add_argument("--year",type=int,required=True);p.add_argument("--now",required=True);p.add_argument("--cadence-days",type=int,required=True);p.add_argument("--horizon-days",type=int,required=True);p.add_argument("--field",action="append",required=True);p.add_argument("--output",type=Path,required=True);a=p.parse_args()
     r=PrivateRegistry(a.registry,read_only=True);e=PrivateEvidence(a.evidence,r,read_only=True);result=propose(r,e,a.year,a.now,a.cadence_days,a.horizon_days,a.field)
