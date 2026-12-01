@@ -109,6 +109,12 @@ class TestMonitor(unittest.TestCase):
         with self.assertRaises(MonitorError):self.register(track="T2",id="register-2",marker="FS-002")
         self.assertNotIn(KEY,self.m.view("technician",ALLOWED)["station_candidates"])
         self.assertNotIn("label",self.m.view("technician",ALLOWED)["tracks"][0])
+    def test_individual_image_scope(self):
+        pair_meta=self.m.view("owner",ALLOWED)["pairs"][KEY]["photos"]["whole"]
+        self.assertNotIn("image",pair_meta);self.assertTrue(pair_meta["image_available"])
+        mime,raw=self.m.photo("first-whole","technician",{"DEMO-A"});self.assertEqual(mime,"image/png");self.assertTrue(raw.startswith(b"\x89PNG"))
+        with self.assertRaises(MonitorError):self.m.photo("other-whole","technician",{"DEMO-A"})
+        with self.assertRaises(MonitorError):self.m.photo("../archive.sqlite","owner",ALLOWED)
     def test_http(self):
         s=make_server(self.a,"owner","tech",monitor=self.m);t=threading.Thread(target=s.serve_forever,daemon=True);t.start();url=f"http://127.0.0.1:{s.server_port}"
         def get(token,path="/api/monitor",data=None):
@@ -120,6 +126,9 @@ class TestMonitor(unittest.TestCase):
             self.assertEqual(e.exception.code,401)
             self.assertIn(b"Remote identification queue",get(None,"/monitor.html").read())
             self.assertEqual(json.load(get("owner"))["role"],"owner")
+            with self.assertRaises(urllib.error.HTTPError) as e:get(None,"/api/monitor/photo/first-whole")
+            self.assertEqual(e.exception.code,401)
+            image=get("tech","/api/monitor/photo/first-whole");self.assertEqual(image.headers["Cache-Control"],"no-store");self.assertTrue(image.read().startswith(b"\x89PNG"))
             with self.assertRaises(urllib.error.HTTPError):get("tech",data={"id":"X","track":"T1","action":"start"})
         finally:s.shutdown();s.server_close();t.join()
 if __name__=="__main__":unittest.main(verbosity=2)
