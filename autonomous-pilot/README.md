@@ -1,4 +1,4 @@
-# Field Scout private synthetic prototype 0.13 — development only
+# Field Scout private synthetic prototype 0.15 — development only
 
 No real customer data, public deployment, paid APIs, automatic field-entry clearance, pesticide or fertilizer recommendations. This is a separate local test application, not a replacement for the deployed V7.3.0 app. Preserve all previous data and packages. The verified source ZIP contains no private records, secrets or installed environment.
 
@@ -24,6 +24,34 @@ After synchronization, open **Plant monitoring and repeat photography** from the
 ## Candidate sampling drafts (owner only)
 
 After enrolling as owner, select an authorized current-geometry visit, count, seed and proposed UTC date. Generate candidate interior points and export the held JSON draft only. It is not a live assignment, access clearance, route, or statistically representative estimate. Incomplete or stale-geometry layouts fail closed; existing records and permissions remain unchanged. Physical device, agronomic and privacy gates still apply.
+
+
+## Controlled assignment preparation and individual device credentials (0.14–0.15)
+
+Synthetic development only. Export a held candidate draft from the office. Stop the source trial after synchronizing and exporting device backups. Create and verify a three-store backup as described below; keep its separately stored scopes.json. Then prepare a NEW copy, for example:
+
+```
+python assignment_promotion.py VERIFIED_BACKUP SOURCE_SCOPES.json DRAFT.json NEW_TRIAL --technician yes --acknowledge SYNTHETIC-ONLY-STOPPED-SOURCE
+```
+
+This defaults to a held assignment. Only for an explicitly approved synthetic test, supply --synthetic-clearance-until with an ISO timestamp no more than 48 hours after the proposed start. Never use this to authorize entry into real fields. Confirm PREPARED.json is present and preparation succeeded; retain the old copy. Launch the new trial with its registry.sqlite3, scopes.json and data directory, a separate port and fresh browser profile. Never operate diverging copies as one active trial.
+
+For individual credentials (optional synthetic mode), issue one grant locally for each device. Supply one --visit per authorized visit, using IDs in the explicit scope file. Example:
+
+```
+python device_access.py NEW_TRIAL/registry.sqlite3 NEW_TRIAL/device-access.sqlite3 issue NEW_TRIAL/scopes.json --role technician --visit VISIT_ID --hours 24
+python launch.py --registry NEW_TRIAL/registry.sqlite3 --assignment-scopes NEW_TRIAL/scopes.json --data-dir NEW_TRIAL/data --device-access NEW_TRIAL/device-access.sqlite3 --port 8767
+```
+
+Issue an owner device credential separately with --role owner and its explicitly allowed visits. Copy the issued token privately to its intended test profile; never share tokens or store them in source. The launcher disables shared role tokens when this ledger is configured. Inspect the local ledger with the inventory action. Renew using:
+
+```
+python device_access.py NEW_TRIAL/registry.sqlite3 NEW_TRIAL/device-access.sqlite3 renew NEW_TRIAL/scopes.json DEVICE_ID --hours 24
+python device_access.py NEW_TRIAL/registry.sqlite3 NEW_TRIAL/device-access.sqlite3 revoke DEVICE_ID
+```
+
+Renew defaults to the prior scope; explicit --visit flags replace it within the configured role ceiling. Renewal invalidates the previous token and retains the same device ID. Revocation denies subsequent online requests, not already cached records, offline use or requests already underway. Keep each device profile private. Preserve exports; device-bound recovery requires --device-scope with an explicitly reviewed JSON list of authorized visit IDs. Do not restore stale credential databases; issue new credentials after recovery. No actual customer records or public server exposure.
+
 
 ## Independent recovery
 
