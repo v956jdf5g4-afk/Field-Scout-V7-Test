@@ -12,7 +12,7 @@ FORMAT='field-scout-private-evidence-v1'
 VERSION=92
 HEX=re.compile(r'[a-f0-9]{64}\Z')
 BASE={'id','type','visit','snapshotId','snapshotSha256','field','year','geometryVersion','site','at'}
-EXTRA={'photo':{'task','fixture','location','quality','photo'},'help':{'task','reason'},'review':{'note','evidenceIds'},'resolved':{'target'}}
+EXTRA={'photo':{'task','fixture','location','quality','photo'},'help':{'task','reason'},'no_target':{'groundId','reason','location','fixture'},'review':{'note','evidenceIds'},'resolved':{'target'}}
 class EvidenceError(ValueError):pass
 
 def require(condition,message):
@@ -37,13 +37,17 @@ def validate_event(row,registry):
     site=next((x for x in v['sites'] if x['id']==row['site']),None);require(site is not None,'Unknown sampling site')
     meta=dict(row);raw=mime=key=None
     if typ in ('photo','help'):require(row['task'] in site['tasks'],'Task not assigned at this site')
-    if typ=='photo':
+    if typ in ('photo','no_target'):
         require(type(row['fixture']) is bool and isinstance(row['location'],dict),'Explicit capture provenance required')
         loc=row['location'];require(set(loc)=={'longitude','latitude','accuracy','timestamp','source'},'Unexpected location data')
         require(loc['source']==('simulated' if row['fixture'] else 'device-test'),'Simulated and device evidence cannot be confused')
         require(registry.verify_position(row['visit'],row['site'],loc,at*1000),'Location uncertain, outside assignment, stale or clearance expired')
+    if typ=='photo':
         q=row['quality'];require(isinstance(q,dict) and set(q)=={'state'} and q['state']==('fixture' if row['fixture'] else 'basic-pass'),'Explicit technical image screening status required')
         mime,raw=parse_photo(row);validate_raster(mime,raw);meta.pop('photo');key='|'.join((row['visit'],row['site'],row['task']))
+    elif typ=='no_target':
+        require('ground' in site['tasks'] and bool({'whole','detail'}&set(site['tasks'])) and valid_id(row['groundId']) and row['reason']=='no_distinct_target_visible','Explicit ground evidence and visible-target outcome required')
+        key='outcome|'+row['visit']+'|'+row['site']+'|no_target'
     elif typ=='help':
         # Deliberately allowed when clearance is absent: an operator must be able to report
         # unsafe access without entering a field or fabricating a GPS position.
@@ -69,18 +73,24 @@ class PrivateEvidence:
             with db:yield db
     @staticmethod
     def _links(db,meta):
-        if meta['type']=='review':ids=meta['evidenceIds'];kind='photo'
-        elif meta['type']=='resolved':ids=[meta['target']];kind='help'
+        if meta['type']=='review':ids=meta['evidenceIds'];kinds={'photo','no_target'}
+        elif meta['type']=='resolved':ids=[meta['target']];kinds={'help'}
+        elif meta['type']=='no_target':ids=[meta['groundId']];kinds={'photo'}
         else:return
         for ident in ids:
             r=db.execute('SELECT metadata,original,sha256 FROM private_events WHERE id=?',(ident,)).fetchone();require(r is not None,'Referenced evidence is missing')
-            m=json.loads(r['metadata']);require(m['type']==kind and all(m[k]==meta[k] for k in ('visit','site','snapshotId','snapshotSha256','field','year','geometryVersion')),'Referenced evidence belongs to another assignment or type')
-            if kind=='photo':require(isinstance(r['original'],bytes) and hashlib.sha256(r['original']).hexdigest()==r['sha256'],'Referenced original image digest mismatch')
+            m=json.loads(r['metadata']);require(m['type'] in kinds and all(m[k]==meta[k] for k in ('visit','site','snapshotId','snapshotSha256','field','year','geometryVersion')),'Referenced evidence belongs to another assignment or type')
+            if m['type']=='photo':require(isinstance(r['original'],bytes) and hashlib.sha256(r['original']).hexdigest()==r['sha256'],'Referenced original image digest mismatch')
+            if meta['type']=='no_target':
+                require(m.get('task')=='ground' and m['fixture']==meta['fixture'] and 0<=timestamp(meta['at'])-timestamp(m['at'])<=1800,'Outcome requires original ground photo from same sampling point within 30 minutes')
+            if meta['type']=='review' and m['type']=='no_target':
+                require(m['groundId'] in ids,'Review of visible-target outcome must include its ground image')
+                PrivateEvidence._links(db,m)
     def ingest(self,package,role,allowed_visits):
         require(not self.read_only and role in ('owner','technician'),'Access denied')
         require(isinstance(package,dict) and set(package)=={'format','event'} and package['format']==FORMAT,'Invalid private evidence package')
         row=package['event'];require(isinstance(row,dict) and row.get('visit') in allowed_visits,'Visit not authorized')
-        require(role=='owner' or row.get('type') in ('photo','help'),'Technician cannot record consultant judgment or resolution')
+        require(role=='owner' or row.get('type') in ('photo','help','no_target'),'Technician cannot record consultant judgment or resolution')
         meta,mime,raw,key=validate_event(row,self.registry);val=canonical(meta);h=hashlib.sha256(raw).hexdigest() if raw is not None else None
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE');prior=db.execute('SELECT metadata,mime,original,sha256 FROM private_events WHERE id=?',(meta['id'],)).fetchone()
@@ -108,8 +118,8 @@ class PrivateEvidence:
             if not visits:
                 result.update(phase=1,after=0,done=True);return result
             sql='SELECT rowid,* FROM private_events WHERE rowid>? AND rowid<=? AND visit IN ('+','.join('?' for _ in visits)+')'
-            if role=='technician':sql+=" AND type IN ('photo','help','resolved')"
-            sql+=" AND type IN ('review','resolved')" if phase==1 else " AND type IN ('photo','help')"
+            if role=='technician':sql+=" AND type IN ('photo','help','no_target','resolved')"
+            sql+=" AND type IN ('review','resolved')" if phase==1 else " AND type IN ('photo','help','no_target')"
             row=db.execute(sql+' ORDER BY rowid LIMIT 1',(after,ceiling,*visits)).fetchone()
             if row is None:
                 if phase==0:result.update(phase=1,after=0)
