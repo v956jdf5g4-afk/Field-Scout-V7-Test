@@ -192,8 +192,9 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         if any(not isinstance(v,(list,tuple,set,frozenset)) or any(not ident(x) for x in v) for v in assignment_scopes.values()):raise ValueError('Invalid assignment scope')
         scopes={role:frozenset(v) for role,v in assignment_scopes.items()}
         if not scopes['technician']<=scopes['owner']:raise ValueError('Technician scope must be contained in owner scope')
-        assignment_registry.verify()
+        assignment_registry.verify();instance_id=assignment_registry.identity()
         for allowed_visits in scopes.values():assignment_registry.assignment_bundle(allowed_visits)
+        if private_evidence is not None:private_evidence.verify()
     roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})];vision_lock=threading.Lock()
     root=Path(__file__).resolve().parent
     class Handler(BaseHTTPRequestHandler):
@@ -214,10 +215,13 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         def do_GET(self):
             if not self.trusted_request():return
             parsed=urlsplit(self.path)
+            if private_evidence is not None and self.path in ('/private/','/private/app.js','/private/engine.js','/private/sw.js'):
+                assets={'/private/':'private.html','/private/app.js':'private_app.js','/private/engine.js':'engine.js','/private/sw.js':'private_sw.js'};name=assets[self.path];data=(root/name).read_bytes()
+                self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('.html') else 'application/javascript');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store');self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob: data: 'self'; connect-src 'self' data:; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");self.send_header('Permissions-Policy','geolocation=(self), camera=(self)');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
             if self.path=='/api/assignments' and assignment_registry is not None:
                 auth=self.auth()
                 if not auth:return
-                try:self.reply(200,assignment_registry.assignment_bundle(scopes[auth[0]]))
+                try:self.reply(200,{**assignment_registry.assignment_bundle(scopes[auth[0]]),'role':auth[0],'instanceId':instance_id})
                 except (ValueError,sqlite3.Error):self.reply(409,{'error':'Assigned snapshot unavailable or inconsistent'})
                 return
             if parsed.path=='/api/private/page' and private_evidence is not None:
