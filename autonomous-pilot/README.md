@@ -1,4 +1,4 @@
-# Field Scout private synthetic prototype 0.15 — development only
+# Field Scout private synthetic prototype 0.16 — development only
 
 No real customer data, public deployment, paid APIs, automatic field-entry clearance, pesticide or fertilizer recommendations. This is a separate local test application, not a replacement for the deployed V7.3.0 app. Preserve all previous data and packages. The verified source ZIP contains no private records, secrets or installed environment.
 
@@ -52,6 +52,10 @@ python device_access.py NEW_TRIAL/registry.sqlite3 NEW_TRIAL/device-access.sqlit
 
 Renew defaults to the prior scope; explicit --visit flags replace it within the configured role ceiling. Renewal invalidates the previous token and retains the same device ID. Revocation denies subsequent online requests, not already cached records, offline use or requests already underway. Keep each device profile private. Preserve exports; device-bound recovery requires --device-scope with an explicitly reviewed JSON list of authorized visit IDs. Do not restore stale credential databases; issue new credentials after recovery. No actual customer records or public server exposure.
 
+
+## Digest-verified photograph synchronization (0.16)
+
+Synchronization checks original SHA-256, byte size, MIME and immutable record context. Unchanged photographs are not retransmitted. New and missing originals still transfer. If a conflict or corrupt original is detected, retain the device record and investigate; do not reset or delete the local archive. Interrupted transfers may be retried. After restoring an older verified archive, run synchronization with properly authorized device credentials; missing device originals are reuploaded. Never overwrite an active archive, bypass scope checks or restore stale credentials. Legacy endpoints remain available; no database migration. Metadata requests still scale with record count; large-archive and physical-device trials remain open.
 
 ## Independent recovery
 
