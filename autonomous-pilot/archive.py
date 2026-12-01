@@ -185,7 +185,8 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         if min(len(owner_token),len(tech_token))<24:raise ValueError('TLS test mode requires strong temporary tokens')
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(str(tls_cert),str(tls_key))
     if (assignment_registry is None)!=(assignment_scopes is None):raise ValueError('Registry and explicit assignment scopes must be configured together')
-    if private_evidence is not None and (assignment_registry is None or private_evidence.registry.path!=assignment_registry.path or private_evidence.path==archive.path):raise ValueError('Private evidence must use the configured separate registry and store')
+    if archive is None and private_evidence is None:raise ValueError('Evidence store required')
+    if private_evidence is not None and (assignment_registry is None or private_evidence.registry.path!=assignment_registry.path or archive is not None and private_evidence.path==archive.path):raise ValueError('Private evidence must use the configured separate registry and store')
     scopes=None
     if assignment_registry is not None:
         if not isinstance(assignment_scopes,dict) or set(assignment_scopes)!={'owner','technician'}:raise ValueError('Explicit owner and technician assignment scopes required')
@@ -234,6 +235,10 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable private sync page; restart replay'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
                 return
+            if private_evidence is not None:
+                if self.path=='/':self.send_response(302);self.send_header('Location','/private/');self.send_header('Cache-Control','no-store');self.end_headers()
+                else:self.reply(404,{'error':'Not found in private trial mode'})
+                return
             if parsed.path=='/api/archive/page':
                 auth=self.auth()
                 if not auth:return
@@ -278,6 +283,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Private evidence rejected; keep original and check assignment, access and context'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
                 return
+            if private_evidence is not None:self.reply(404,{'error':'Not found in private trial mode'});return
             if self.path not in ('/api/archive','/api/archive/event','/api/monitor') or self.path=='/api/monitor' and monitor is None:self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
