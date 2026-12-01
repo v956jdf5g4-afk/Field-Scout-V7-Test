@@ -173,7 +173,7 @@ class Archive:
         with self.connect() as source,closing(sqlite3.connect(target)) as dest:source.backup(dest)
 
 
-def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None,assignment_registry=None,assignment_scopes=None):
+def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None,assignment_registry=None,assignment_scopes=None,private_evidence=None):
     if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
     try:address=ipaddress.IPv4Address(bind_ip)
     except (ipaddress.AddressValueError,ValueError):raise ValueError('Explicit IPv4 bind address required')
@@ -185,6 +185,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         if min(len(owner_token),len(tech_token))<24:raise ValueError('TLS test mode requires strong temporary tokens')
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(str(tls_cert),str(tls_key))
     if (assignment_registry is None)!=(assignment_scopes is None):raise ValueError('Registry and explicit assignment scopes must be configured together')
+    if private_evidence is not None and (assignment_registry is None or private_evidence.registry.path!=assignment_registry.path or private_evidence.path==archive.path):raise ValueError('Private evidence must use the configured separate registry and store')
     scopes=None
     if assignment_registry is not None:
         if not isinstance(assignment_scopes,dict) or set(assignment_scopes)!={'owner','technician'}:raise ValueError('Explicit owner and technician assignment scopes required')
@@ -219,6 +220,16 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 try:self.reply(200,assignment_registry.assignment_bundle(scopes[auth[0]]))
                 except (ValueError,sqlite3.Error):self.reply(409,{'error':'Assigned snapshot unavailable or inconsistent'})
                 return
+            if parsed.path=='/api/private/page' and private_evidence is not None:
+                auth=self.auth()
+                if not auth:return
+                try:
+                    query=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=3)
+                    if set(query)-{'phase','after','upper'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,16}',v[0]) for v in query.values()):raise Rejected('Invalid sync cursor')
+                    params={k:int(v[0]) for k,v in query.items()};self.reply(200,private_evidence.page(auth[0],scopes[auth[0]],**params))
+                except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable private sync page; restart replay'})
+                except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
+                return
             if parsed.path=='/api/archive/page':
                 auth=self.auth()
                 if not auth:return
@@ -252,6 +263,17 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             except Rejected as e:self.reply(409,{'error':str(e)})
         def do_POST(self):
             if not self.trusted_request():return
+            if self.path=='/api/private/event' and private_evidence is not None:
+                auth=self.auth()
+                if not auth:return
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if not 0<size<=SYNC_MAX:raise Rejected('Invalid private request size')
+                    data=json.loads(self.rfile.read(size));added=private_evidence.ingest(data,auth[0],scopes[auth[0]])
+                    self.reply(200,{'added':added,'role':auth[0]})
+                except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Private evidence rejected; keep original and check assignment, access and context'})
+                except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
+                return
             if self.path not in ('/api/archive','/api/archive/event','/api/monitor') or self.path=='/api/monitor' and monitor is None:self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
