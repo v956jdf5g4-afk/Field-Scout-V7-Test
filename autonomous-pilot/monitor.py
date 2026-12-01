@@ -73,18 +73,21 @@ class Monitor:
         tracks={};events=[]
         for seq,ident,payload in db.execute("SELECT seq,id,payload FROM monitor_events ORDER BY seq"):
             e=json.loads(payload);events.append(e);kind=e["action"];tid=e["track"]
-            if kind=="start":
-                tracks[tid]={"id":tid,"marker":e["marker"],"field":e["field"],"year":e["year"],"geometryVersion":e["geometryVersion"],"site":e["site"],"label":e["label"],"observations":[e["observation"]],"request":None,"active":True}
+            if kind in ("start","register"):
+                tracks[tid]={"id":tid,"marker":e["marker"],"field":e["field"],"year":e["year"],"geometryVersion":e["geometryVersion"],"site":e["site"],"label":e["label"],"observations":[e["observation"]],"request":None,"active":True,"initial_review_pending":kind=="register","station_status":"installed_reported" if kind=="register" else "synthetic_unverified"}
             else:
                 t=tracks[tid]
-                if kind=="label":t["label"]=e["label"]
+                if kind=="initial_review":
+                    t["label"]=e["label"];t["observations"][0]=e["observation"];t["initial_review_pending"]=False
+                elif kind=="label":t["label"]=e["label"]
                 elif kind=="request":t["request"]={"visit":e["visit"],"due":e["due"],"deadline":e["deadline"],"instruction":e["instruction"],"submitted":None}
                 elif kind=="submit":t["request"]["submitted"]=e["observation"]
                 elif kind=="match":
                     if e["same"] is True:t["observations"].append(e["observation"])
                     t["request"]=None
                 elif kind=="cancel":t["request"]=None
-                elif kind=="retire":t["active"]=False
+                elif kind=="retrieve":t["station_status"]="retrieved_reported"
+                elif kind=="retire":t["active"]=False;t["station_status"]="retired"
         return tracks,events
     def backup(self,target):
         target=Path(target).resolve()
@@ -107,25 +110,22 @@ class Monitor:
         for t in tracks.values():
             if t["field"] not in allowed:continue
             if role=="technician":
-                if not t["active"] or not t["request"]:continue
+                if not t["active"]:continue
                 # Do not disclose consultant labels, deadlines, reasoning or judgment history.
-                q=t["request"];active.append({"id":t["id"],"marker":t["marker"],"field":t["field"],"year":t["year"],"site":t["site"],"reference":pairs.get(t["observations"][-1]["pair"]),"request":{"visit":q["visit"],"due":q["due"],"instruction":q["instruction"],"submitted":q["submitted"] is not None}})
+                q=t["request"];active.append({"id":t["id"],"marker":t["marker"],"field":t["field"],"year":t["year"],"site":t["site"],"station_status":t["station_status"],"initial_review_pending":t["initial_review_pending"],"reference":pairs.get(t["observations"][-1]["pair"]),"request":{"visit":q["visit"],"due":q["due"],"instruction":q["instruction"],"submitted":q["submitted"] is not None} if q else None})
             else:
                 last=t["observations"][-1];first=t["observations"][0];days=(date_only(last["date"])-date_only(first["date"])).days
                 growth=(last["height_mm"]-first["height_mm"])/days if days>0 and first["height_mm"] is not None and last["height_mm"] is not None else None
                 active.append({**t,"observed_mm_per_day":growth,"growth_basis":"synthetic dates; owner-entered measurements only"})
         permitted={k:p for k,p in pairs.items() if p["field"] in allowed}
-        if role=="technician":
-            # Only pairs for requested repeat visits, and reference views already scoped above.
-            keys={pair_key(t["request"]["visit"],t["site"]) for t in active};permitted={k:p for k,p in permitted.items() if k in keys}
         used={o["pair"] for t in tracks.values() for o in t["observations"]}|{pair_key(t["request"]["visit"],t["site"]) for t in tracks.values() if t["request"]}
-        return {"role":role,"visits":[{"id":v["id"],"field":v["fieldId"],"year":v["year"],"geometryVersion":v["geometryVersion"],"due":v["due"][:10],"sites":[s["id"] for s in v["sites"]]} for v in VISITS.values() if role=="owner" and v["safe"] and v["fieldId"] in allowed],"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
+        return {"role":role,"station_candidates":[k for k in permitted if k not in used] if role=="technician" else [],"visits":[{"id":v["id"],"field":v["fieldId"],"year":v["year"],"geometryVersion":v["geometryVersion"],"due":v["due"][:10],"sites":[s["id"] for s in v["sites"]]} for v in VISITS.values() if role=="owner" and v["safe"] and v["fieldId"] in allowed],"tracks":active,"pairs":permitted,"unreviewed":[k for k in permitted if k not in used] if role=="owner" else [],"history":[e for e in events if e.get("field") in allowed or e.get("track") in {t["id"] for t in active}] if role=="owner" else []}
     def apply(self,command,role,allowed):
         fail_if(role not in ("owner","technician") or not isinstance(command,dict),"Invalid role or command")
         cid=command.get("id");tid=command.get("track");action=command.get("action")
         fail_if(not valid_id(cid) or not valid_id(tid),"Invalid event or track ID")
-        fail_if(action not in ("start","label","request","submit","match","cancel","retire"),"Unknown action")
-        fail_if((role=="technician")!=(action=="submit"),"Role denied")
+        fail_if(action not in ("start","register","initial_review","label","request","submit","match","cancel","retrieve","retire"),"Unknown action")
+        fail_if((role=="technician")!=(action in ("register","submit","retrieve")),"Role denied")
         pairs=self.evidence()
         def observation(key,h):
             p=pairs.get(key);fail_if(p is None or p["field"] not in allowed,"Paired source photos missing or unauthorized")
@@ -137,22 +137,26 @@ class Monitor:
             if old:
                 prior=json.loads(old[0]);fail_if(prior["fingerprint"]!=fingerprint or prior["role"]!=role or prior["field"] not in allowed,"Conflicting event ID");return {"added":0}
             tracks,_=self.replay(db);self.verify_links(tracks,pairs);t=tracks.get(tid);e={"id":cid,"track":tid,"action":action,"role":role,"fingerprint":fingerprint}
-            if action=="start":
+            if action in ("start","register"):
                 fail_if(t is not None,"Track already exists")
-                key=command.get("pair");o=observation(key,command.get("height_mm"));p=pairs[key];marker=command.get("marker")
+                key=command.get("pair");o=observation(key,command.get("height_mm") if action=="start" else None);p=pairs[key];marker=command.get("marker")
                 fail_if(not valid_id(marker),"Enter unique station ID")
                 fail_if(any(x["marker"]==marker for x in tracks.values()),"Station ID has already been allocated")
                 fail_if(any(o["pair"]==key for x in tracks.values() for o in x["observations"]) or any(x["request"] and x["request"]["visit"]==p["visit"] and x["site"]==p["site"] for x in tracks.values()),"Photo pair already assigned or reserved for a repeat visit")
                 fail_if(command.get("same_plant_views") is not True,"Confirm both views depict the same plant")
-                e.update(marker=marker,field=p["field"],year=p["year"],geometryVersion=p["geometryVersion"],site=p["site"],label=label(command.get("label")),observation=o)
+                if action=="register":fail_if(command.get("permission_and_placement") is not True,"Confirm assigned and safe marker placement")
+                e.update(marker=marker,field=p["field"],year=p["year"],geometryVersion=p["geometryVersion"],site=p["site"],label=label(command.get("label")) if action=="start" else "Unknown",observation=o)
             else:
                 fail_if(t is None or t["field"] not in allowed or not t["active"],"Unknown or inactive track")
                 e["field"]=t["field"];q=t["request"]
-                if action=="label":
-                    fail_if(command.get("confirmed") is not True,"Professional confirmation required")
+                if action=="initial_review":
+                    fail_if(not t["initial_review_pending"] or command.get("confirmed") is not True,"Confirm initial paired views and station reference")
+                    e["label"]=label(command.get("label"));e["observation"]=observation(t["observations"][0]["pair"],command.get("height_mm"))
+                elif action=="label":
+                    fail_if(t["initial_review_pending"] or command.get("confirmed") is not True,"Professional confirmation required")
                     e["label"]=label(command.get("label"))
                 elif action=="request":
-                    fail_if(q is not None,"Resolve existing follow-up first")
+                    fail_if(q is not None or t["initial_review_pending"] or t["station_status"] not in ("installed_reported","synthetic_unverified"),"Complete initial review and confirm station availability first")
                     v=VISITS.get(command.get("visit"));last=t["observations"][-1];deadline=date_only(command.get("deadline"))
                     fail_if(not v or not v["safe"] or v["fieldId"]!=t["field"] or v["year"]!=t["year"] or v["geometryVersion"]!=t["geometryVersion"] or not any(s["id"]==t["site"] for s in v["sites"]),"Invalid repeat visit or clearance")
                     fail_if(any(x["id"]!=tid and (any(o["pair"]==pair_key(v["id"],t["site"]) for o in x["observations"]) or (x["request"] and x["request"]["visit"]==v["id"] and x["site"]==t["site"])) for x in tracks.values()),"Repeat photo pair already reserved or assigned")
@@ -186,8 +190,10 @@ class Monitor:
                     fail_if(not q,"No outstanding assignment")
                     fail_if(not isinstance(command.get("reason"),str) or not command["reason"].strip() or len(command["reason"])>500,"Cancellation reason required")
                     e["reason"]=command["reason"]
+                elif action=="retrieve":
+                    fail_if(q is not None or t["station_status"]!="installed_reported" or command.get("marker")!=t["marker"] or command.get("retrieved") is not True,"Resolve follow-up and confirm exact station retrieval")
                 elif action=="retire":
                     fail_if(q is not None,"Resolve outstanding assignment before retirement")
-                    fail_if(command.get("retrieved") is not True,"Confirm marker retrieval or record unresolved status instead")
+                    fail_if(t["station_status"] not in ("retrieved_reported","synthetic_unverified") or command.get("retrieved") is not True,"Technician must report station retrieval first")
             db.execute("INSERT INTO monitor_events(id,payload) VALUES(?,?)",(cid,canonical(e)))
             return {"added":1}
