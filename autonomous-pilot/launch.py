@@ -4,18 +4,20 @@ from pathlib import Path
 from archive import Archive,make_server
 from monitor import Monitor
 def run():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--data-dir",type=Path,default=None);p.add_argument("--port",type=int,default=8765);p.add_argument("--no-browser",action="store_true");p.add_argument("--private-lan-ip",help="Explicit private IPv4 address for a synthetic HTTPS test only");p.add_argument("--tls-cert",type=Path);p.add_argument("--tls-key",type=Path);p.add_argument("--registry",type=Path,help="Existing validated synthetic private registry");p.add_argument("--assignment-scopes",type=Path,help="Local JSON owner and technician visit ID lists");a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--data-dir",type=Path,default=None);p.add_argument("--port",type=int,default=None);p.add_argument("--no-browser",action="store_true");p.add_argument("--private-lan-ip",help="Explicit private IPv4 address for a synthetic HTTPS test only");p.add_argument("--tls-cert",type=Path);p.add_argument("--tls-key",type=Path);p.add_argument("--registry",type=Path,help="Existing validated synthetic private registry");p.add_argument("--assignment-scopes",type=Path,help="Local JSON owner and technician visit ID lists");a=p.parse_args()
     if bool(a.tls_cert)!=bool(a.tls_key) or (a.private_lan_ip and not a.tls_cert):p.error("Private LAN requires a trusted TLS certificate and key")
     if bool(a.registry)!=bool(a.assignment_scopes):p.error('Private registry and explicit assignment scopes must be supplied together')
     if a.data_dir is None:a.data_dir=Path(__file__).resolve().parent/('private-synthetic-data' if a.registry else 'synthetic-data')
     a.data_dir.mkdir(parents=True,exist_ok=True)
-    archive=Archive(a.data_dir/"synthetic-archive-05.sqlite3");monitor=Monitor(archive.path,a.data_dir/"synthetic-monitor-071.sqlite3")
-    registry=scopes=private_evidence=None
+    if a.port is None:a.port=8766 if a.registry else 8765
+    archive=monitor=registry=scopes=private_evidence=None
     if a.registry:
         from private_registry import PrivateRegistry
         from private_evidence import PrivateEvidence
         registry=PrivateRegistry(a.registry,read_only=True);scopes=json.loads(a.assignment_scopes.read_text(encoding='utf-8'))
         private_evidence=PrivateEvidence(a.data_dir/'private-evidence-092.sqlite3',registry)
+    else:
+        archive=Archive(a.data_dir/'synthetic-archive-05.sqlite3');monitor=Monitor(archive.path,a.data_dir/'synthetic-monitor-071.sqlite3')
     owner=secrets.token_urlsafe(24);tech=secrets.token_urlsafe(24)
     try:server=make_server(archive,owner,tech,port=a.port,monitor=monitor,bind_ip=a.private_lan_ip or "127.0.0.1",tls_cert=a.tls_cert,tls_key=a.tls_key,assignment_registry=registry,assignment_scopes=scopes,private_evidence=private_evidence)
     except OSError as e:raise SystemExit("Cannot start local prototype on the selected port. Close the conflicting process or explicitly select a test port; changing the port creates a different browser storage origin.") from e
