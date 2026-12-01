@@ -30,6 +30,14 @@ def calibrate(raw):
         x,y=ORIGINS[int(tag)]
         src.extend(points);dst.extend([(x,y),(x+TAG,y),(x+TAG,y+TAG),(x,y+TAG)])
     src=np.asarray(src,dtype=np.float64);dst=np.asarray(dst,dtype=np.float64)
+    # A fit to all four tags can absorb a misplaced tag into perspective.
+    # Check each tag using the other three as independent constraints.
+    for k in range(4):
+        mask=np.ones(16,dtype=bool);mask[4*k:4*k+4]=False
+        check,_=cv2.findHomography(src[mask],dst[mask],0)
+        if check is None or not np.isfinite(check).all():raise ValueError("Frame geometry cannot be independently checked")
+        held=cv2.perspectiveTransform(src[~mask].reshape(1,-1,2),check)[0]
+        if not np.isfinite(held).all() or float(np.linalg.norm(held-dst[~mask],axis=1).max())>12:raise ValueError("Frame marker placement inconsistent: verify the frame")
     h,_=cv2.findHomography(src,dst,0)
     if h is None or not np.isfinite(h).all():raise ValueError("Frame geometry invalid")
     projected=cv2.perspectiveTransform(src.reshape(1,-1,2),h)[0]
