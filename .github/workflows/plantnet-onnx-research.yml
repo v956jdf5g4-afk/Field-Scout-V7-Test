@@ -1,8 +1,6 @@
 name: PlantNet public-only local model comparison
 on:
-  pull_request:
-    branches: [main]
-    paths: ['autonomous-pilot/plantnet_onnx_smoke.py','.github/workflows/plantnet-onnx-research.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -10,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compare:
-    if: github.head_ref == 'autonomous-scouting-pilot'
+    if: github.ref_name == 'autonomous-scouting-pilot'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
