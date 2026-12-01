@@ -138,7 +138,7 @@ class Archive:
         with self.connect() as source,closing(sqlite3.connect(target)) as dest:source.backup(dest)
 
 
-def make_server(archive,owner_token,tech_token,port=0,provider=None):
+def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None):
     if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
     roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})];vision_lock=threading.Lock()
     root=Path(__file__).resolve().parent
@@ -152,26 +152,34 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None):
                 if hmac.compare_digest(token,expected):return role,allowed
             self.reply(401,{'error':'Authentication required'});return None
         def do_GET(self):
-            if self.path in ('/','/index.html','/sw.js'):
+            if self.path in ('/','/index.html','/sw.js') or self.path=='/monitor.html' and monitor is not None:
                 name='index.html' if self.path in ('/','/index.html') else 'sw.js';data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
-            if self.path not in ('/api/archive','/api/session','/api/vision'):self.reply(404,{'error':'Not found'});return
+            if self.path not in ('/api/archive','/api/session','/api/vision') and not (self.path=='/api/monitor' and monitor is not None):self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
             role,allowed=auth
             if self.path=='/api/session':self.reply(200,{'role':role,'fields':sorted(allowed)});return
+            if self.path=='/api/monitor':
+                try:self.reply(200,monitor.view(role,allowed))
+                except (ValueError,sqlite3.Error):self.reply(409,{'error':'Monitoring evidence unavailable or inconsistent'})
+                return
             if self.path=='/api/vision':
                 if role!='owner':self.reply(403,{'error':'Owner access required'});return
                 self.reply(200,{'configured':provider is not None,'results':archive.export_vision()});return
             try:self.reply(200,archive.export(allowed,role))
             except Rejected as e:self.reply(409,{'error':str(e)})
         def do_POST(self):
-            if self.path!='/api/archive':self.reply(404,{'error':'Not found'});return
+            if self.path not in ('/api/archive','/api/monitor') or self.path=='/api/monitor' and monitor is None:self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<=MAX_REQUEST:raise Rejected('Invalid request size')
-                package=json.loads(self.rfile.read(size));role,allowed=auth;added=archive.ingest(package,role,allowed)
+                package=json.loads(self.rfile.read(size));role,allowed=auth
+                if self.path=='/api/monitor':
+                    if size>16384:raise Rejected('Monitoring command too large')
+                    self.reply(200,monitor.apply(package,role,allowed));return
+                added=archive.ingest(package,role,allowed)
                 try:
                     with vision_lock:analysis=archive.analyze_pending(provider)
                 except Exception:analysis={'status':'analysis-error-evidence-saved','created':0,'errors':1}
@@ -181,13 +189,17 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None):
     return ThreadingHTTPServer(('127.0.0.1',port),Handler)
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive-05.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');parser.add_argument('--model-dir');args=parser.parse_args();archive=Archive(args.db)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--db',default='synthetic-archive-05.sqlite3');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--backup');parser.add_argument('--model-dir');parser.add_argument('--monitor-ledger',help='Separate synthetic review ledger');args=parser.parse_args();archive=Archive(args.db)
     if args.backup:archive.backup(args.backup);print('Independent SQLite backup created:',args.backup)
     else:
         provider=None
         if args.model_dir:
             from vision_provider import LocalPlantModel
             provider=LocalPlantModel(args.model_dir);print('Local research vision model configured; results require review.',flush=True)
-        owner=secrets.token_urlsafe(24);tech=secrets.token_urlsafe(24);server=make_server(archive,owner,tech,args.port,provider);print(f'Local synthetic prototype only: http://127.0.0.1:{server.server_port}\nOwner token: {owner}\nTechnician token: {tech}\nTokens expire when this server stops. No public sharing.',flush=True)
+        monitor=None
+        if args.monitor_ledger:
+            from monitor import Monitor
+            monitor=Monitor(archive.path,args.monitor_ledger)
+        owner=secrets.token_urlsafe(24);tech=secrets.token_urlsafe(24);server=make_server(archive,owner,tech,args.port,provider,monitor=monitor);print(f'Local synthetic prototype only: http://127.0.0.1:{server.server_port}\nOwner token: {owner}\nTechnician token: {tech}\nTokens expire when this server stops. No public sharing.',flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:server.server_close()
