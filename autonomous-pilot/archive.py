@@ -154,11 +154,15 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         def do_GET(self):
             if self.path in ('/','/index.html','/sw.js') or self.path=='/monitor.html' and monitor is not None:
                 name='index.html' if self.path in ('/','/index.html') else self.path.lstrip('/');data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
-            if self.path not in ('/api/archive','/api/session','/api/vision') and not (self.path=='/api/monitor' and monitor is not None):self.reply(404,{'error':'Not found'});return
+            if self.path not in ('/api/archive','/api/session','/api/vision') and not (monitor is not None and (self.path=='/api/monitor' or self.path.startswith('/api/monitor/photo/'))):self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
             role,allowed=auth
             if self.path=='/api/session':self.reply(200,{'role':role,'fields':sorted(allowed)});return
+            if self.path.startswith('/api/monitor/photo/'):
+                try:mime,raw=monitor.photo(self.path.rsplit('/',1)[-1],role,allowed)
+                except (ValueError,sqlite3.Error):self.reply(404,{'error':'Image unavailable'});return
+                self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Security-Policy',"default-src 'none'; sandbox");self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
             if self.path=='/api/monitor':
                 try:self.reply(200,monitor.view(role,allowed))
                 except (ValueError,sqlite3.Error):self.reply(409,{'error':'Monitoring evidence unavailable or inconsistent'})
