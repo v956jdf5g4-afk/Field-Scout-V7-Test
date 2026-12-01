@@ -5,7 +5,7 @@ The underlying 0.5 photo archive is read-only to this module.
 import hashlib, json, sqlite3, uuid, math, datetime, re
 from pathlib import Path
 from contextlib import closing, contextmanager
-from mission_manifest import VISITS, stamp
+from mission_manifest import VISITS, stamp, context, verify_location
 
 class MonitorError(ValueError):pass
 def canonical(x):return json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False)
@@ -57,12 +57,17 @@ class Monitor:
                 fail_if(not isinstance(r["original"],bytes) or hashlib.sha256(r["original"]).hexdigest()!=r["sha256"],"Corrupt source image; review blocked")
                 v=VISITS.get(m.get("visit"))
                 fail_if(not v or m["field"]!=v["fieldId"] or m["year"]!=v["year"] or m["geometryVersion"]!=v["geometryVersion"] or not any(s["id"]==m["site"] for s in v["sites"]),"Source context invalid")
+                try:
+                    vv,ss=context(m);valid=verify_location(m,vv,ss)
+                except (ValueError,TypeError,KeyError):valid=False
+                fail_if(not valid or m["id"]!=r["id"],"Source photo location or clearance invalid")
                 key=pair_key(m["visit"],m["site"])
-                p=pairs.setdefault(key,{"key":key,"field":m["field"],"year":m["year"],"geometryVersion":m["geometryVersion"],"visit":m["visit"],"site":m["site"],"date":v["due"][:10],"photos":{}})
+                p=pairs.setdefault(key,{"key":key,"field":m["field"],"year":m["year"],"geometryVersion":m["geometryVersion"],"visit":m["visit"],"site":m["site"],"date":m["asOf"][:10],"photos":{}})
                 fail_if(task in p["photos"],"Duplicate view")
+                fail_if(p["date"]!=m["asOf"][:10],"Paired views span different synthetic observation dates")
                 # SVG fixtures are never displayed in this separate dashboard.
                 image=None if r["mime"] not in ("image/jpeg","image/png","image/webp","image/gif") else "data:"+r["mime"]+";base64,"+base64.b64encode(r["original"]).decode("ascii")
-                p["photos"][task]={"id":r["id"],"sha256":r["sha256"],"fixture":m["fixture"],"image":image}
+                p["photos"][task]={"id":r["id"],"sha256":r["sha256"],"fixture":m["fixture"],"at":m["at"],"asOf":m["asOf"],"image":image}
         return {k:p for k,p in pairs.items() if set(p["photos"])=={"whole","detail"}}
     def replay(self,db):
         tracks={};events=[]
@@ -148,6 +153,7 @@ class Monitor:
                     fail_if(command.get("marker")!=t["marker"],"Station ID mismatch")
                     if outcome=="found":
                         key=pair_key(q["visit"],t["site"]);o=observation(key,None)
+                        fail_if(date_only(o["date"])>date_only(q["deadline"]),"Observation is after decision deadline; escalate for review rather than credit timely completion")
                         fail_if(command.get("reference_checked") is not True,"Compare reference views before submitting")
                         fail_if(any(o["pair"]==key for x in tracks.values() for o in x["observations"]),"Repeat evidence already linked")
                         e["observation"]={**o,"outcome":outcome}
