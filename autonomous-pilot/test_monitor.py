@@ -133,7 +133,7 @@ class TestMonitor(unittest.TestCase):
         try:
             with self.assertRaises(urllib.error.HTTPError) as e:get(None)
             self.assertEqual(e.exception.code,401)
-            self.assertIn(b"Remote identification queue",get(None,"/monitor.html").read())
+            self.assertIn(b'src="monitor_app.js"',get(None,"/monitor.html").read());self.assertIn(b"Remote identification queue",get(None,"/monitor_app.js").read())
             self.assertEqual(json.load(get("owner"))["role"],"owner")
             with self.assertRaises(urllib.error.HTTPError) as e:get(None,"/api/monitor/photo/first-whole")
             self.assertEqual(e.exception.code,401)
