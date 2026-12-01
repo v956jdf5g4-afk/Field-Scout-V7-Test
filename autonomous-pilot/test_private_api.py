@@ -16,7 +16,7 @@ class PrivateAPI(unittest.TestCase):
                 with urllib.request.urlopen(q,timeout=5) as res:return res.read(),res.headers
             try:
                 shell,_=request('/private/');self.assertNotIn(b'DEMO-A',shell)
-                for path in ('/api/assignments','/api/private/page'):
+                for path in ('/api/assignments','/api/private/page','/api/private/plan?year=2027&cadence=7&horizon=14'):
                     with self.assertRaises(urllib.error.HTTPError) as ex:request(path)
                     self.assertEqual(ex.exception.code,401)
                 raw,h=request('/api/assignments','tech');b=json.loads(raw);self.assertEqual(b['role'],'technician');self.assertEqual(b['instanceId'],r.identity());self.assertEqual(len(b['assignments']),1);self.assertEqual(h['Cache-Control'],'no-store')
@@ -26,6 +26,11 @@ class PrivateAPI(unittest.TestCase):
                 for path in ('/api/archive','/api/vision','/monitor.html','/index.html'):
                     with self.assertRaises(urllib.error.HTTPError) as ex:request(path,'owner')
                     self.assertEqual(ex.exception.code,404)
+                plan='/api/private/plan?year=2027&cadence=7&horizon=14'
+                with self.assertRaises(urllib.error.HTTPError) as ex:request(plan,'tech')
+                self.assertEqual(ex.exception.code,403)
+                raw,h=request(plan,'owner');out=json.loads(raw);self.assertEqual(out['format'],'field-scout-scoped-plan-v1');self.assertNotIn('draft_snapshot',out);self.assertEqual(h['Cache-Control'],'no-store');self.assertTrue(out['rows'])
+                with self.assertRaises(urllib.error.HTTPError):request('/api/private/plan?year=2027&cadence=0&horizon=14','owner')
                 self.assertEqual(a.verify(),{'events':1,'photos':1})
             finally:s.shutdown();s.server_close();t.join()
 if __name__=='__main__':unittest.main(verbosity=2)
