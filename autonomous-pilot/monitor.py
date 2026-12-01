@@ -45,7 +45,6 @@ class Monitor:
         """Complete paired photos, verified original digests and manifest context.
         This does NOT establish that both images depict the same plant.
         """
-        import base64
         pairs={}
         with closing(sqlite3.connect(self.archive.as_uri()+"?mode=ro",uri=True)) as db:
             db.row_factory=sqlite3.Row
@@ -66,9 +65,25 @@ class Monitor:
                 fail_if(task in p["photos"],"Duplicate view")
                 fail_if(p["date"]!=m["asOf"][:10],"Paired views span different synthetic observation dates")
                 # SVG fixtures are never displayed in this separate dashboard.
-                image=None if r["mime"] not in ("image/jpeg","image/png","image/webp","image/gif") else "data:"+r["mime"]+";base64,"+base64.b64encode(r["original"]).decode("ascii")
-                p["photos"][task]={"id":r["id"],"sha256":r["sha256"],"fixture":m["fixture"],"at":m["at"],"asOf":m["asOf"],"image":image}
+                image_available=r["mime"] in ("image/jpeg","image/png","image/webp","image/gif")
+                p["photos"][task]={"id":r["id"],"sha256":r["sha256"],"fixture":m["fixture"],"at":m["at"],"asOf":m["asOf"],"image_available":image_available}
         return {k:p for k,p in pairs.items() if set(p["photos"])=={"whole","detail"}}
+    def photo(self,ident,role,allowed):
+        fail_if(role not in ("owner","technician") or not valid_id(ident),"Image unavailable")
+        with closing(sqlite3.connect(self.archive.as_uri()+"?mode=ro",uri=True)) as db:
+            db.row_factory=sqlite3.Row
+            r=db.execute("SELECT field,type,metadata,mime,original,sha256 FROM events WHERE id=?",(ident,)).fetchone()
+            fail_if(not r or r["field"] not in allowed or r["type"]!="photo","Image unavailable")
+            m=json.loads(r["metadata"])
+            fail_if(m.get("id")!=ident or m.get("field")!=r["field"] or m.get("task") not in ("whole","detail"),"Image unavailable")
+            try:v,site=context(m);valid=verify_location(m,v,site)
+            except (ValueError,TypeError,KeyError):valid=False
+            raw=r["original"];mime=r["mime"]
+            fail_if(not valid or not isinstance(raw,bytes) or hashlib.sha256(raw).hexdigest()!=r["sha256"],"Image integrity check failed")
+            # Only raster image formats in this browser endpoint; never SVG.
+            signatures={"image/jpeg":raw.startswith(b"\xff\xd8\xff"),"image/png":raw.startswith(b"\x89PNG\r\n\x1a\n"),"image/gif":raw.startswith((b"GIF87a",b"GIF89a")),"image/webp":raw.startswith(b"RIFF") and raw[8:12]==b"WEBP"}
+            fail_if(not signatures.get(mime,False),"Image format not supported")
+            return mime,raw
     def replay(self,db):
         tracks={};events=[]
         for seq,ident,payload in db.execute("SELECT seq,id,payload FROM monitor_events ORDER BY seq"):
