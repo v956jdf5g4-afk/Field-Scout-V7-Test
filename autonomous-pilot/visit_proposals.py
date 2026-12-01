@@ -44,6 +44,8 @@ def propose(registry,evidence,year,now,cadence_days,horizon_days,selected_fields
         def remaining(v):
             expected={(s["id"],task) for s in v["sites"] for task in s["tasks"]}
             es=events.get(v["id"],[]);done={(e["site"],e["task"]) for e in es if e["type"]=="photo"}
+            for o in (x for x in es if x['type']=='no_target'):
+                done|={(site,task) for site,task in expected if site==o['site'] and task in ('whole','detail')}
             return expected-done
         # Don't duplicate any outstanding assignment, even one on a prior geometry.
         unresolved=[]
@@ -57,10 +59,10 @@ def propose(registry,evidence,year,now,cadence_days,horizon_days,selected_fields
             add(state,"Resolve existing assignment or help before proposing another; no replacement or entry clearance",visit=v["id"]);continue
         v=max(current,key=lambda x:(timestamp(x["due"]),x["id"]))
         es=events.get(v["id"],[])
-        photos=[e for e in es if e["type"]=="photo"]
+        photos=[e for e in es if e["type"] in ("photo","no_target")]
         reviewed={ident for e in es if e["type"]=="review" for ident in e["evidenceIds"]}
         if any(e["id"] not in reviewed for e in photos):
-            add("review_evidence","Latest visit has original evidence awaiting professional review",visit=v["id"]);continue
+            add("review_evidence","Latest visit has original evidence or a sample outcome awaiting professional review",visit=v["id"]);continue
         if not photos:
             add("needs_sampling_plan","No complete prior observation; no recurrence inferred");continue
         anchor=max(timestamp(e["at"]) for e in photos);due=max(start,anchor+cadence_days*86400)
