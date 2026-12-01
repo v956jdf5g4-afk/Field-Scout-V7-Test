@@ -31,5 +31,6 @@ jobs:
       - run: python test_prototype.py
       - run: python test_archive_browser.py
       - run: python test_vision_browser.py
+      - run: python test_growth_weather.py
       - run: python test_monitor.py
       - run: python test_monitor_browser.py
