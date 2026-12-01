@@ -218,8 +218,8 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         def do_GET(self):
             if not self.trusted_request():return
             parsed=urlsplit(self.path)
-            if private_evidence is not None and (self.path in ('/private/','/private/app.js','/private/engine.js','/private/sw.js') or private_monitor is not None and self.path in ('/private/monitor','/private/monitor_app.js')):
-                assets={'/private/':'private.html','/private/app.js':'private_app.js','/private/engine.js':'engine.js','/private/sw.js':'private_sw.js','/private/monitor':'monitor.html','/private/monitor_app.js':'monitor_app.js'};name=assets[self.path];data=(root/name).read_bytes()
+            if private_evidence is not None and (self.path in ('/private/','/private/app.js','/private/engine.js','/private/planner.js','/private/sw.js') or private_monitor is not None and self.path in ('/private/monitor','/private/monitor_app.js')):
+                assets={'/private/':'private.html','/private/app.js':'private_app.js','/private/engine.js':'engine.js','/private/planner.js':'private_planner.js','/private/sw.js':'private_sw.js','/private/monitor':'monitor.html','/private/monitor_app.js':'monitor_app.js'};name=assets[self.path];data=(root/name).read_bytes()
                 self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('.html') else 'application/javascript');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store');self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob: data: 'self'; connect-src 'self' data:; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");self.send_header('Permissions-Policy','geolocation=(self), camera=(self)');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
             if self.path=='/api/assignments' and assignment_registry is not None:
                 auth=self.auth()
