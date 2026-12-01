@@ -41,7 +41,7 @@ jobs:
       - run: python test_private_browser.py
       - run: python test_private_monitor.py && python test_private_setup.py && python test_private_recovery.py
       - run: python test_private_monitor_browser.py
-      - run: python test_visit_proposals.py && python test_noaa_weather.py
+      - run: python test_visit_proposals.py && python test_noaa_weather.py && python test_private_growth_report.py
       - name: Package tested synthetic source only
         env:
           PILOT_HEAD: ${{ github.event.pull_request.head.sha }}
