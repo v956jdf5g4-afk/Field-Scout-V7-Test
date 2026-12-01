@@ -173,7 +173,7 @@ class Archive:
         with self.connect() as source,closing(sqlite3.connect(target)) as dest:source.backup(dest)
 
 
-def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None,assignment_registry=None,assignment_scopes=None,private_evidence=None):
+def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None,assignment_registry=None,assignment_scopes=None,private_evidence=None,private_monitor=None):
     if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
     try:address=ipaddress.IPv4Address(bind_ip)
     except (ipaddress.AddressValueError,ValueError):raise ValueError('Explicit IPv4 bind address required')
@@ -187,6 +187,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
     if (assignment_registry is None)!=(assignment_scopes is None):raise ValueError('Registry and explicit assignment scopes must be configured together')
     if archive is None and private_evidence is None:raise ValueError('Evidence store required')
     if private_evidence is not None and (assignment_registry is None or private_evidence.registry.path!=assignment_registry.path or archive is not None and private_evidence.path==archive.path):raise ValueError('Private evidence must use the configured separate registry and store')
+    if private_monitor is not None and (private_evidence is None or private_monitor.source.path!=private_evidence.path or private_monitor.registry.path!=assignment_registry.path):raise ValueError("Private monitoring must use the configured evidence and registry")
     scopes=None
     if assignment_registry is not None:
         if not isinstance(assignment_scopes,dict) or set(assignment_scopes)!={'owner','technician'}:raise ValueError('Explicit owner and technician assignment scopes required')
@@ -196,6 +197,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         assignment_registry.verify();instance_id=assignment_registry.identity()
         for allowed_visits in scopes.values():assignment_registry.assignment_bundle(allowed_visits)
         if private_evidence is not None:private_evidence.verify()
+        if private_monitor is not None:private_monitor.verify()
     roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})];vision_lock=threading.Lock()
     root=Path(__file__).resolve().parent
     class Handler(BaseHTTPRequestHandler):
@@ -216,8 +218,8 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         def do_GET(self):
             if not self.trusted_request():return
             parsed=urlsplit(self.path)
-            if private_evidence is not None and self.path in ('/private/','/private/app.js','/private/engine.js','/private/sw.js'):
-                assets={'/private/':'private.html','/private/app.js':'private_app.js','/private/engine.js':'engine.js','/private/sw.js':'private_sw.js'};name=assets[self.path];data=(root/name).read_bytes()
+            if private_evidence is not None and (self.path in ('/private/','/private/app.js','/private/engine.js','/private/sw.js') or private_monitor is not None and self.path in ('/private/monitor','/private/monitor_app.js')):
+                assets={'/private/':'private.html','/private/app.js':'private_app.js','/private/engine.js':'engine.js','/private/sw.js':'private_sw.js','/private/monitor':'monitor.html','/private/monitor_app.js':'monitor_app.js'};name=assets[self.path];data=(root/name).read_bytes()
                 self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('.html') else 'application/javascript');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store');self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob: data: 'self'; connect-src 'self' data:; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");self.send_header('Permissions-Policy','geolocation=(self), camera=(self)');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
             if self.path=='/api/assignments' and assignment_registry is not None:
                 auth=self.auth()
@@ -235,6 +237,18 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable private sync page; restart replay'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
                 return
+            if private_monitor is not None and (self.path=='/api/private/monitor' or self.path.startswith('/api/private/monitor/photo/')):
+                auth=self.auth()
+                if not auth:return
+                role=auth[0];allowed=scopes[role]
+                if self.path=='/api/private/monitor':
+                    try:self.reply(200,private_monitor.view(role,allowed))
+                    except (ValueError,sqlite3.Error):self.reply(409,{'error':'Monitoring evidence unavailable or inconsistent'})
+                else:
+                    try:mime,raw=private_monitor.photo(self.path.rsplit('/',1)[-1],role,allowed)
+                    except (ValueError,sqlite3.Error):self.reply(404,{'error':'Image unavailable'});return
+                    self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Security-Policy',"default-src 'none'; sandbox");self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+                return
             if private_evidence is not None:
                 if self.path=='/':self.send_response(302);self.send_header('Location','/private/');self.send_header('Cache-Control','no-store');self.end_headers()
                 else:self.reply(404,{'error':'Not found in private trial mode'})
@@ -250,7 +264,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable sync page; restart replay'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
                 return
-            if self.path in ('/','/index.html','/sw.js') or self.path=='/monitor.html' and monitor is not None:
+            if self.path in ('/','/index.html','/sw.js') or self.path in ('/monitor.html','/monitor_app.js') and monitor is not None:
                 name='index.html' if self.path in ('/','/index.html') else self.path.lstrip('/');data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
             if self.path not in ('/api/archive','/api/session','/api/vision') and not (monitor is not None and (self.path=='/api/monitor' or self.path.startswith('/api/monitor/photo/'))):self.reply(404,{'error':'Not found'});return
             auth=self.auth()
@@ -281,6 +295,16 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                     data=json.loads(self.rfile.read(size));added=private_evidence.ingest(data,auth[0],scopes[auth[0]])
                     self.reply(200,{'added':added,'role':auth[0]})
                 except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Private evidence rejected; keep original and check assignment, access and context'})
+                except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
+                return
+            if self.path=='/api/private/monitor' and private_monitor is not None:
+                auth=self.auth()
+                if not auth:return
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if not 0<size<=16384:raise Rejected('Invalid monitoring command size')
+                    self.reply(200,private_monitor.apply(json.loads(self.rfile.read(size)),auth[0],scopes[auth[0]]))
+                except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Monitoring command rejected; check scope, evidence and current station state'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
                 return
             if private_evidence is not None:self.reply(404,{'error':'Not found in private trial mode'});return
