@@ -9,6 +9,7 @@ from private_registry import PrivateRegistry,RegistryError,digest,timestamp,vali
 from archive import parse_photo,Rejected,SYNC_MAX,MAX_PHOTO
 
 FORMAT='field-scout-private-evidence-v1'
+MANIFEST_FORMAT='field-scout-private-evidence-manifest-v1'
 VERSION=92
 HEX=re.compile(r'[a-f0-9]{64}\Z')
 BASE={'id','type','visit','snapshotId','snapshotSha256','field','year','geometryVersion','site','at'}
@@ -17,6 +18,15 @@ class EvidenceError(ValueError):pass
 
 def require(condition,message):
     if not condition:raise EvidenceError(message)
+def same_json(a,b):
+    # JSON has one numeric type. Browser serialization turns 4.0 into 4.
+    # Accept equal finite numbers, but never confuse booleans with numbers.
+    if type(a) in (int,float) and type(b) in (int,float):return a==b
+    if type(a) is not type(b):return False
+    if isinstance(a,dict):return a.keys()==b.keys() and all(same_json(a[k],b[k]) for k in a)
+    if isinstance(a,list):return len(a)==len(b) and all(same_json(x,y) for x,y in zip(a,b))
+    return a==b
+
 def validate_raster(mime,raw):
     require(mime in ('image/jpeg','image/png','image/webp'),'Private trial supports original JPEG, PNG or WebP only; unsupported formats require a retake, never silently convert')
     try:
@@ -100,21 +110,40 @@ class PrivateEvidence:
             try:db.execute('INSERT INTO private_events VALUES(?,?,?,?,?,?,?,?,?,?,?)',(meta['id'],meta['visit'],meta['field'],meta['year'],meta['snapshotId'],meta['type'],key,val,mime,raw,h))
             except sqlite3.IntegrityError as e:raise EvidenceError('Conflicting photo task; retain original and resolve explicitly') from e
             return 1
-    def _unpack(self,row):
+    def _unpack(self,row,manifest=False):
         m=json.loads(row['metadata']);require((m['id'],m['visit'],m['field'],m['year'],m['snapshotId'],m['type'])==(row['id'],row['visit'],row['field'],row['year'],row['snapshot'],row['type']),'Evidence index integrity failure')
         # Registry digest binding survives registry replacement: no silently reassigning old images.
         snapshot,v=self.registry.resolve_visit(m['visit']);require(snapshot['snapshotId']==m['snapshotId'] and digest(snapshot)==m['snapshotSha256'] and (v['fieldId'],v['year'],v['geometryVersion'])==(m['field'],m['year'],m['geometryVersion']) and any(s['id']==m['site'] for s in v['sites']),'Evidence snapshot integrity failure')
         require((m['type']=='photo')==(row['original'] is not None),'Evidence type and original image mismatch')
         if row['original'] is not None:
             require(hashlib.sha256(row['original']).hexdigest()==row['sha256'],'Original image digest mismatch')
-            m['photo']='data:'+row['mime']+';base64,'+base64.b64encode(row['original']).decode('ascii')
+            require(row['mime'] in ('image/jpeg','image/png','image/webp') and 0<len(row['original'])<=MAX_PHOTO,'Original size or MIME invalid')
+            m['photo']={'sha256':row['sha256'],'mime':row['mime'],'bytes':len(row['original'])} if manifest else 'data:'+row['mime']+';base64,'+base64.b64encode(row['original']).decode('ascii')
         return m
-    def page(self,role,allowed_visits,phase=0,after=0,upper=None):
+    def photo_probe(self,descriptor,role,allowed_visits):
+        """Read-only exact metadata + actual-byte digest receipt; never inserts a row."""
+        require(role in ('owner','technician') and isinstance(descriptor,dict) and descriptor.get('type')=='photo' and set(descriptor)==BASE|EXTRA['photo'],'Invalid photo probe')
+        require(valid_id(descriptor.get('id')) and valid_id(descriptor.get('visit')) and descriptor['visit'] in allowed_visits,'Visit not authorized')
+        ph=descriptor['photo'];require(isinstance(ph,dict) and set(ph)=={'sha256','mime','bytes'} and isinstance(ph['sha256'],str) and HEX.fullmatch(ph['sha256']) and ph['mime'] in ('image/jpeg','image/png','image/webp') and type(ph['bytes']) is int and 0<ph['bytes']<=MAX_PHOTO,'Invalid photo descriptor')
+        with self.db() as db:
+            row=db.execute("SELECT * FROM private_events WHERE id=? AND visit=?",(descriptor['id'],descriptor['visit'])).fetchone()
+            if row is None:return {'present':False}
+            require(row['type']=='photo' and same_json(self._unpack(row,manifest=True),descriptor),'Conflicting immutable photo ID or original bytes')
+            return {'present':True}
+    def original(self,ident,role,allowed_visits):
+        require(role in ('owner','technician') and valid_id(ident),'Image unavailable')
+        with self.db() as db:
+            row=db.execute("SELECT * FROM private_events WHERE id=? AND type='photo'",(ident,)).fetchone()
+            require(row is not None and row['visit'] in allowed_visits,'Image unavailable')
+            self._unpack(row,manifest=True)
+            return row['mime'],row['original']
+    def page(self,role,allowed_visits,phase=0,after=0,upper=None,manifest=0):
         require(role in ('owner','technician') and type(phase) is int and phase in (0,1) and type(after) is int and 0<=after<=2**53-1 and (upper is None or type(upper) is int and after<=upper<=2**53-1),'Invalid private replay cursor')
+        require(type(manifest) is int and manifest in (0,1),'Invalid manifest mode')
         visits=sorted(set(allowed_visits))
         with self.db() as db:
             db.execute('BEGIN');latest=db.execute('SELECT COALESCE(MAX(rowid),0) FROM private_events').fetchone()[0];ceiling=latest if upper is None else upper
-            require(after<=ceiling<=latest,'Archive changed; restart replay');result={'format':FORMAT,'events':[],'phase':phase,'after':after,'upper':ceiling,'done':False}
+            require(after<=ceiling<=latest,'Archive changed; restart replay');result={'format':MANIFEST_FORMAT if manifest else FORMAT,'events':[],'phase':phase,'after':after,'upper':ceiling,'done':False}
             if not visits:
                 result.update(phase=1,after=0,done=True);return result
             sql='SELECT rowid,* FROM private_events WHERE rowid>? AND rowid<=? AND visit IN ('+','.join('?' for _ in visits)+')'
@@ -125,7 +154,7 @@ class PrivateEvidence:
                 if phase==0:result.update(phase=1,after=0)
                 else:result['done']=True
             else:
-                m=self._unpack(row);result.update(events=[m],after=row['rowid']);require(len(json.dumps(result,allow_nan=False).encode())<=SYNC_MAX,'Stored event exceeds bounded replay size')
+                m=self._unpack(row,manifest=bool(manifest));result.update(events=[m],after=row['rowid']);require(len(json.dumps(result,allow_nan=False).encode())<=SYNC_MAX,'Stored event exceeds bounded replay size')
             return result
     def verify(self):
         with self.db() as db:
