@@ -258,12 +258,18 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                     self.reply(200,scoped_summary(assignment_registry,private_evidence,auth[1],int(q['year'][0]),now,int(q['cadence'][0]),int(q['horizon'][0])))
                 except (ValueError,TypeError,sqlite3.Error):self.reply(409,{'error':'Planning unavailable; verify settings, source records and assignment scope'})
                 return
+            if private_evidence is not None and self.path.startswith('/api/private/original/'):
+                auth=self.auth()
+                if not auth:return
+                try:mime,raw=private_evidence.original(self.path.rsplit('/',1)[-1],auth[0],auth[1])
+                except (ValueError,TypeError,sqlite3.Error):self.reply(404,{'error':'Original unavailable'});return
+                self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Security-Policy',"default-src 'none'; sandbox");self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
             if parsed.path=='/api/private/page' and private_evidence is not None:
                 auth=self.auth()
                 if not auth:return
                 try:
-                    query=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=3)
-                    if set(query)-{'phase','after','upper'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,16}',v[0]) for v in query.values()):raise Rejected('Invalid sync cursor')
+                    query=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=4)
+                    if set(query)-{'phase','after','upper','manifest'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,16}',v[0]) for v in query.values()):raise Rejected('Invalid sync cursor')
                     params={k:int(v[0]) for k,v in query.items()};self.reply(200,private_evidence.page(auth[0],auth[1],**params))
                 except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable private sync page; restart replay'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
@@ -317,6 +323,16 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             except Rejected as e:self.reply(409,{'error':str(e)})
         def do_POST(self):
             if not self.trusted_request():return
+            if self.path=='/api/private/photo-probe' and private_evidence is not None:
+                auth=self.auth()
+                if not auth:return
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if not 0<size<=16384:raise Rejected('Invalid photo probe size')
+                    self.reply(200,private_evidence.photo_probe(json.loads(self.rfile.read(size)),auth[0],auth[1]))
+                except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Photo probe rejected; check scope or immutable evidence conflict; keep original'})
+                except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
+                return
             if self.path=='/api/private/event' and private_evidence is not None:
                 auth=self.auth()
                 if not auth:return
