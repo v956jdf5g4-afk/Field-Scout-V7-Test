@@ -35,7 +35,7 @@ jobs:
       - run: python test_monitor.py
       - run: python test_monitor_browser.py
       - run: python test_backup_bundle.py && python test_launcher.py
-      - run: python test_bounded_sync.py
+      - run: python test_bounded_sync.py && python test_geometry.py
       - name: Package tested synthetic source only
         env:
           PILOT_HEAD: ${{ github.event.pull_request.head.sha }}
