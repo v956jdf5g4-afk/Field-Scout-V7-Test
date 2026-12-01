@@ -227,6 +227,17 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 try:self.reply(200,{**assignment_registry.assignment_bundle(scopes[auth[0]]),'role':auth[0],'instanceId':instance_id})
                 except (ValueError,sqlite3.Error):self.reply(409,{'error':'Assigned snapshot unavailable or inconsistent'})
                 return
+            if parsed.path=='/api/private/sampling-draft' and private_evidence is not None:
+                auth=self.auth()
+                if not auth:return
+                if auth[0]!='owner':self.reply(403,{'error':'Owner access required'});return
+                try:
+                    q=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=4)
+                    if set(q)!={'visit','count','seed','due'} or any(len(v)!=1 for v in q.values()) or not re.fullmatch(r'[0-9]{1,2}',q['count'][0]):raise Rejected('Invalid draft settings')
+                    from sampling_drafts import build_draft
+                    self.reply(200,build_draft(assignment_registry,scopes['owner'],q['visit'][0],int(q['count'][0]),q['seed'][0],q['due'][0]))
+                except (ValueError,TypeError,sqlite3.Error):self.reply(409,{'error':'Draft unavailable; verify scope, geometry and settings'})
+                return
             if parsed.path=='/api/private/plan' and private_evidence is not None:
                 auth=self.auth()
                 if not auth:return
