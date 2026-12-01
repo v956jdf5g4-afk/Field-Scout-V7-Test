@@ -1,4 +1,4 @@
-# Field Scout private synthetic prototype 0.10 — development only
+# Field Scout private synthetic prototype 0.13 — development only
 
 No real customer data, public deployment, paid APIs, automatic field-entry clearance, pesticide or fertilizer recommendations. This is a separate local test application, not a replacement for the deployed V7.3.0 app. Preserve all previous data and packages. The verified source ZIP contains no private records, secrets or installed environment.
 
@@ -20,6 +20,10 @@ For a controlled physical test ONLY, the owner can explicitly choose a safe, per
 On the technician profile connect with the technician token, open an authorized visit and follow the one-photo-at-a-time tasks. A fresh GPS fix and current synthetic collection window are required at capture; an incorrect fix retains the pending picture for a retry. Preserve the original file. After collection synchronize. The office profile uses the owner token and can inspect images, record judgment linked to original evidence, and acknowledge technician help. The technician receives acknowledgment but never owner judgment. Synchronization is bounded, retry-safe full authorized replay, not optimized delta sync. Offline storage, camera file format compatibility, browser quota, and token/device protection require physical tests.
 
 After synchronization, open **Plant monitoring and repeat photography** from the private collector. It is an online-only page using the same registry/evidence archive. Register the marker using distinct original whole and detail images from one visit and UTC date; the owner reviews identity and may leave the species Unknown. Assign a later authorized visit at the identical site and geometry version before the decision deadline. Both reference and follow-up visits must be explicitly authorized for the technician; the system never grants reference access automatically. Record found/not found/moved/unsafe; owner explicitly confirms same-plant identity or rejects the match; only verified measurements generate descriptive mm/day. Retrieve/retire stations safely. This workflow does not establish a representative density estimate, growth prediction, herbicide resistance, or treatment recommendation. Monitoring commands require a connection; collected photos and help remain offline-first.
+
+## Candidate sampling drafts (owner only)
+
+After enrolling as owner, select an authorized current-geometry visit, count, seed and proposed UTC date. Generate candidate interior points and export the held JSON draft only. It is not a live assignment, access clearance, route, or statistically representative estimate. Incomplete or stale-geometry layouts fail closed; existing records and permissions remain unchanged. Physical device, agronomic and privacy gates still apply.
 
 ## Independent recovery
 
