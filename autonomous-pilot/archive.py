@@ -173,7 +173,7 @@ class Archive:
         with self.connect() as source,closing(sqlite3.connect(target)) as dest:source.backup(dest)
 
 
-def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None,assignment_registry=None,assignment_scopes=None,private_evidence=None,private_monitor=None):
+def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None,assignment_registry=None,assignment_scopes=None,private_evidence=None,private_monitor=None,device_access=None):
     if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
     try:address=ipaddress.IPv4Address(bind_ip)
     except (ipaddress.AddressValueError,ValueError):raise ValueError('Explicit IPv4 bind address required')
@@ -198,6 +198,9 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         for allowed_visits in scopes.values():assignment_registry.assignment_bundle(allowed_visits)
         if private_evidence is not None:private_evidence.verify()
         if private_monitor is not None:private_monitor.verify()
+    if device_access is not None:
+        if private_evidence is None or device_access.registry.path!=assignment_registry.path or device_access.path in (private_evidence.path,assignment_registry.path) or private_monitor is not None and device_access.path==private_monitor.path:raise ValueError('Separate private device credentials required')
+        device_access.verify()
     roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})];vision_lock=threading.Lock()
     root=Path(__file__).resolve().parent
     class Handler(BaseHTTPRequestHandler):
@@ -206,8 +209,13 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             data=json.dumps(obj,allow_nan=False).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
         def auth(self):
             header=self.headers.get('Authorization','');token=header[7:] if header.startswith('Bearer ') else ''
-            for expected,role,allowed in roles:
-                if hmac.compare_digest(token,expected):return role,allowed
+            if device_access is not None:
+                try:grant=device_access.authenticate(token,scopes)
+                except (ValueError,TypeError,sqlite3.Error):self.reply(503,{'error':'Credential verification unavailable'});return None
+                if grant is not None:return grant
+            else:
+                for expected,role,allowed in roles:
+                    if hmac.compare_digest(token,expected):return role,scopes[role] if assignment_registry is not None and (self.path=='/api/assignments' or self.path.startswith('/api/private/')) else allowed
             self.reply(401,{'error':'Authentication required'});return None
         def trusted_request(self):
             hosts=self.server.allowed_hosts;origins=self.server.allowed_origins
@@ -224,7 +232,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             if self.path=='/api/assignments' and assignment_registry is not None:
                 auth=self.auth()
                 if not auth:return
-                try:self.reply(200,{**assignment_registry.assignment_bundle(scopes[auth[0]]),'role':auth[0],'instanceId':instance_id})
+                try:self.reply(200,{**assignment_registry.assignment_bundle(auth[1]),'role':auth[0],'instanceId':instance_id,**({'deviceId':auth[2]} if len(auth)==3 else {})})
                 except (ValueError,sqlite3.Error):self.reply(409,{'error':'Assigned snapshot unavailable or inconsistent'})
                 return
             if parsed.path=='/api/private/sampling-draft' and private_evidence is not None:
@@ -235,7 +243,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                     q=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=4)
                     if set(q)!={'visit','count','seed','due'} or any(len(v)!=1 for v in q.values()) or not re.fullmatch(r'[0-9]{1,2}',q['count'][0]):raise Rejected('Invalid draft settings')
                     from sampling_drafts import build_draft
-                    self.reply(200,build_draft(assignment_registry,scopes['owner'],q['visit'][0],int(q['count'][0]),q['seed'][0],q['due'][0]))
+                    self.reply(200,build_draft(assignment_registry,auth[1],q['visit'][0],int(q['count'][0]),q['seed'][0],q['due'][0]))
                 except (ValueError,TypeError,sqlite3.Error):self.reply(409,{'error':'Draft unavailable; verify scope, geometry and settings'})
                 return
             if parsed.path=='/api/private/plan' and private_evidence is not None:
@@ -247,7 +255,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                     if set(q)!={'year','cadence','horizon'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,4}',v[0]) for v in q.values()):raise Rejected('Invalid planning settings')
                     from visit_proposals import scoped_summary
                     now=datetime.datetime.now(datetime.timezone.utc).isoformat()
-                    self.reply(200,scoped_summary(assignment_registry,private_evidence,scopes['owner'],int(q['year'][0]),now,int(q['cadence'][0]),int(q['horizon'][0])))
+                    self.reply(200,scoped_summary(assignment_registry,private_evidence,auth[1],int(q['year'][0]),now,int(q['cadence'][0]),int(q['horizon'][0])))
                 except (ValueError,TypeError,sqlite3.Error):self.reply(409,{'error':'Planning unavailable; verify settings, source records and assignment scope'})
                 return
             if parsed.path=='/api/private/page' and private_evidence is not None:
@@ -256,14 +264,14 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 try:
                     query=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=3)
                     if set(query)-{'phase','after','upper'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,16}',v[0]) for v in query.values()):raise Rejected('Invalid sync cursor')
-                    params={k:int(v[0]) for k,v in query.items()};self.reply(200,private_evidence.page(auth[0],scopes[auth[0]],**params))
+                    params={k:int(v[0]) for k,v in query.items()};self.reply(200,private_evidence.page(auth[0],auth[1],**params))
                 except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable private sync page; restart replay'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
                 return
             if private_monitor is not None and (self.path=='/api/private/monitor' or self.path.startswith('/api/private/monitor/photo/')):
                 auth=self.auth()
                 if not auth:return
-                role=auth[0];allowed=scopes[role]
+                role=auth[0];allowed=auth[1]
                 if self.path=='/api/private/monitor':
                     try:self.reply(200,private_monitor.view(role,allowed))
                     except (ValueError,sqlite3.Error):self.reply(409,{'error':'Monitoring evidence unavailable or inconsistent'})
@@ -315,7 +323,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 try:
                     size=int(self.headers.get('Content-Length','0'))
                     if not 0<size<=SYNC_MAX:raise Rejected('Invalid private request size')
-                    data=json.loads(self.rfile.read(size));added=private_evidence.ingest(data,auth[0],scopes[auth[0]])
+                    data=json.loads(self.rfile.read(size));added=private_evidence.ingest(data,auth[0],auth[1])
                     self.reply(200,{'added':added,'role':auth[0]})
                 except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Private evidence rejected; keep original and check assignment, access and context'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
@@ -326,7 +334,7 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 try:
                     size=int(self.headers.get('Content-Length','0'))
                     if not 0<size<=16384:raise Rejected('Invalid monitoring command size')
-                    self.reply(200,private_monitor.apply(json.loads(self.rfile.read(size)),auth[0],scopes[auth[0]]))
+                    self.reply(200,private_monitor.apply(json.loads(self.rfile.read(size)),auth[0],auth[1]))
                 except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Monitoring command rejected; check scope, evidence and current station state'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
                 return
