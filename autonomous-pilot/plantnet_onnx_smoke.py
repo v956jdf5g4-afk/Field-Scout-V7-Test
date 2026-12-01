@@ -77,7 +77,16 @@ def run(outdir):
     labels_path=Path(hf_hub_download(MODEL,'labels.json',revision=revision,token=False))
     labels=json.loads(labels_path.read_text(encoding='utf-8'))
     if not isinstance(labels,list) or len(labels)!=7806 or not all(isinstance(x,dict) and isinstance(x.get('species'),str) for x in labels):raise ValueError('Invalid official label mapping')
-    names_model=[label(x['species']) for x in labels]
+    # The published labels may append taxonomic authorities; match the binomial, not the authority.
+    # Keep the full raw name for every prediction, and report matching labels for audit.
+    aliases={'kochia scoparia':'bassia scoparia','conyza canadensis':'erigeron canadensis'}
+    def model_species(raw):
+        parts=raw.replace('_',' ').split()
+        binomial=norm(' '.join(parts[:2]))
+        return aliases.get(binomial,label(binomial))
+    names_model=[model_species(x['species']) for x in labels]
+    matches=[{'raw':x['species'],'mapped':n} for x,n in zip(labels,names_model) if n in TARGETS]
+    print('Taxonomy audit:',json.dumps({'examples':labels[:3],'matches':matches,'relevant_names':[x['species'] for x in labels if any(ep in x['species'].lower() for ep in ('scoparia','canadensis','artemisiifolia','retroflexus','tuberculatus'))][:100]}),flush=True)
     vocab=set(names_model);coverage=sorted(TARGETS&vocab);print('Model target vocabulary:',coverage,flush=True)
     if not coverage:
         result={'model':MODEL,'model_revision':revision,'target_vocabulary':coverage,'status':'not_suitable_no_supported_species'}
@@ -115,7 +124,7 @@ def run(outdir):
                 logits=model.run(['logits'],{'pixel_values':((inputs-mean)/std)[None]})[0][0]
                 if logits.shape!=(len(names_model),) or not np.isfinite(logits).all():raise ValueError('Invalid ONNX output')
                 probs=np.exp(logits-logits.max());probs/=probs.sum();top=int(probs.argmax());score=probs[top]
-                truth.append({'sample_id':sid,'species':species,'group_id':f'row-{idx}','split':'holdout','image_sha256':digest});preds.append({'sample_id':sid,'species':names_model[top],'score':float(score),'provider':MODEL,'model_version':revision,'image_sha256':digest});counts[species]+=1;seen.add(idx)
+                truth.append({'sample_id':sid,'species':species,'group_id':f'row-{idx}','split':'holdout','image_sha256':digest});preds.append({'sample_id':sid,'species':names_model[top],'raw_species':labels[top]['species'],'score':float(score),'provider':MODEL,'model_version':revision,'image_sha256':digest});counts[species]+=1;seen.add(idx)
                 print('Evaluated public crop',sid,'truth=',species,'prediction=',preds[-1]['species'],'score=',round(float(score),3),flush=True)
             if len(truth)>=30:break
         if len(truth)>=30:break
