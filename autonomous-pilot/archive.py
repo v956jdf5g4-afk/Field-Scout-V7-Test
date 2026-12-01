@@ -3,6 +3,7 @@ Use only on loopback. Run with Python 3.10+; storage is additive SQLite.
 """
 import argparse, base64, binascii, datetime, hashlib, hmac, json, os, re, secrets, sqlite3, threading
 from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
 from contextlib import contextmanager,closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -10,6 +11,7 @@ from mission_manifest import MANIFEST,VISITS,FIELDS,context,verify_location,phot
 FORMAT='field-scout-synthetic-v03'
 MAX_PHOTO=20*1024*1024
 MAX_REQUEST=100*1024*1024
+SYNC_MAX=32*1024*1024
 from vision_provider import interpret_pair
 ID=re.compile(r'^[A-Za-z0-9_-]{1,100}$')
 IMAGE=re.compile(r'^data:(image/(?:jpeg|png|webp|gif|heic|heif|svg\+xml));base64,([A-Za-z0-9+/=]+)$')
@@ -105,6 +107,38 @@ class Archive:
                     event['photo']='data:'+row['mime']+';base64,'+base64.b64encode(row['original']).decode('ascii')
                 rows.append(event)
             return {'format':FORMAT,'version':'0.5','events':rows}
+    def page(self,allowed,role,phase=0,after=0,upper=None):
+        """Bounded additive replay. Resolutions follow their prerequisite help records.
+        An explicit upper rowid freezes the traversal against concurrent inserts.
+        Cursors are not authorization; every query is scoped again.
+        """
+        if role not in ('owner','technician') or type(phase) is not int or phase not in (0,1) or type(after) is not int or after<0 or after>2**53-1 or upper is not None and (type(upper) is not int or upper<after or upper>2**53-1):raise Rejected('Invalid sync cursor')
+        fields=sorted(allowed)
+        with self.connect() as db:
+            db.execute('BEGIN')
+            latest=db.execute('SELECT COALESCE(MAX(rowid),0) FROM events').fetchone()[0]
+            ceiling=latest if upper is None else upper
+            if ceiling>latest or after>ceiling:raise Rejected('Archive changed; restart replay')
+            result={'format':FORMAT,'version':'0.8','events':[],'upper':ceiling,'phase':phase,'after':after,'done':False}
+            if not fields:
+                result['done']=True;return result
+            placeholders=','.join('?' for _ in fields)
+            sql='SELECT rowid,* FROM events WHERE rowid>? AND rowid<=? AND field IN ('+placeholders+')'
+            if role=='technician':sql+=" AND type IN ('photo','help','resolved')"
+            sql+= " AND type='resolved'" if phase==1 else " AND type!='resolved'"
+            row=db.execute(sql+' ORDER BY rowid LIMIT 1',(after,ceiling,*fields)).fetchone()
+            if row is None:
+                if phase==0:result.update(phase=1,after=0)
+                else:result['done']=True
+                return result
+            event=json.loads(row['metadata'])
+            if row['original'] is not None:
+                raw=row['original']
+                if len(raw)>MAX_PHOTO or hashlib.sha256(raw).hexdigest()!=row['sha256']:raise Rejected('Archive image integrity check failed')
+                event['photo']='data:'+row['mime']+';base64,'+base64.b64encode(raw).decode('ascii')
+            result.update(events=[event],after=row['rowid'])
+            if len(json.dumps(result,allow_nan=False).encode())>SYNC_MAX:raise Rejected('Stored event exceeds bounded replay size; preserve archive for recovery')
+            return result
     def analyze_pending(self,provider):
         if provider is None:return {'created':0,'errors':0,'status':'no-local-model-configured'}
         created=0;errors=0
@@ -152,6 +186,18 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 if hmac.compare_digest(token,expected):return role,allowed
             self.reply(401,{'error':'Authentication required'});return None
         def do_GET(self):
+            parsed=urlsplit(self.path)
+            if parsed.path=='/api/archive/page':
+                auth=self.auth()
+                if not auth:return
+                try:
+                    query=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=3)
+                    if set(query)-{'phase','after','upper'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,16}',v[0]) for v in query.values()):raise Rejected('Invalid sync cursor')
+                    role,allowed=auth;params={k:int(v[0]) for k,v in query.items()}
+                    self.reply(200,archive.page(allowed,role,**params))
+                except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable sync page; restart replay'})
+                except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
+                return
             if self.path in ('/','/index.html','/sw.js') or self.path=='/monitor.html' and monitor is not None:
                 name='index.html' if self.path in ('/','/index.html') else self.path.lstrip('/');data=(root/name).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if name.endswith('html') else 'application/javascript');self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data);return
             if self.path not in ('/api/archive','/api/session','/api/vision') and not (monitor is not None and (self.path=='/api/monitor' or self.path.startswith('/api/monitor/photo/'))):self.reply(404,{'error':'Not found'});return
@@ -173,16 +219,18 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             try:self.reply(200,archive.export(allowed,role))
             except Rejected as e:self.reply(409,{'error':str(e)})
         def do_POST(self):
-            if self.path not in ('/api/archive','/api/monitor') or self.path=='/api/monitor' and monitor is None:self.reply(404,{'error':'Not found'});return
+            if self.path not in ('/api/archive','/api/archive/event','/api/monitor') or self.path=='/api/monitor' and monitor is None:self.reply(404,{'error':'Not found'});return
             auth=self.auth()
             if not auth:return
             try:
                 size=int(self.headers.get('Content-Length','0'))
-                if not 0<size<=MAX_REQUEST:raise Rejected('Invalid request size')
+                limit=SYNC_MAX if self.path=='/api/archive/event' else 16384 if self.path=='/api/monitor' else MAX_REQUEST
+                if not 0<size<=limit:raise Rejected('Invalid request size')
                 package=json.loads(self.rfile.read(size));role,allowed=auth
                 if self.path=='/api/monitor':
                     if size>16384:raise Rejected('Monitoring command too large')
                     self.reply(200,monitor.apply(package,role,allowed));return
+                if self.path=='/api/archive/event' and (not isinstance(package,dict) or not isinstance(package.get('events'),list) or len(package['events'])!=1):raise Rejected('Exactly one event required')
                 added=archive.ingest(package,role,allowed)
                 try:
                     with vision_lock:analysis=archive.analyze_pending(provider)
