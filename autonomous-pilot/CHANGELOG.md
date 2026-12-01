@@ -17,3 +17,6 @@ General plant model and regional DINOv2 experimental classifier failed autonomou
 
 ## Remaining gates
 Physical iPhone, independent representative regional images, privacy/authorization, real remote sync, agronomic density/stage and label validation. No deployment or main merge; rollback is retaining earlier branch revisions and independent archived data.
+
+## 0.6 — tested research extension (not a deployed build)
+Added calibrated 500 mm square with four independently checked ArUco markers, printable marker sheet, verified-plant-base density calculations, representative versus targeted sample aggregation, read-only archive calibration and independent paired-photo field validation. 36 new tests passed (46556301088); prior prototype regression passed (46556301042). PlantNet local ONNX candidate rejected (46556729056); results preserved. Existing UI/production unchanged. Physical frame, real sampling, iPhone and agronomic accuracy remain unverified.
