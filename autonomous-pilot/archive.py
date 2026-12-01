@@ -173,7 +173,7 @@ class Archive:
         with self.connect() as source,closing(sqlite3.connect(target)) as dest:source.backup(dest)
 
 
-def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None):
+def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None,*,bind_ip='127.0.0.1',tls_cert=None,tls_key=None,assignment_registry=None,assignment_scopes=None):
     if not owner_token or not tech_token or owner_token==tech_token:raise ValueError('Distinct tokens required')
     try:address=ipaddress.IPv4Address(bind_ip)
     except (ipaddress.AddressValueError,ValueError):raise ValueError('Explicit IPv4 bind address required')
@@ -184,6 +184,15 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
     if tls_cert:
         if min(len(owner_token),len(tech_token))<24:raise ValueError('TLS test mode requires strong temporary tokens')
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(str(tls_cert),str(tls_key))
+    if (assignment_registry is None)!=(assignment_scopes is None):raise ValueError('Registry and explicit assignment scopes must be configured together')
+    scopes=None
+    if assignment_registry is not None:
+        if not isinstance(assignment_scopes,dict) or set(assignment_scopes)!={'owner','technician'}:raise ValueError('Explicit owner and technician assignment scopes required')
+        if any(not isinstance(v,(list,tuple,set,frozenset)) or any(not ident(x) for x in v) for v in assignment_scopes.values()):raise ValueError('Invalid assignment scope')
+        scopes={role:frozenset(v) for role,v in assignment_scopes.items()}
+        if not scopes['technician']<=scopes['owner']:raise ValueError('Technician scope must be contained in owner scope')
+        assignment_registry.verify()
+        for allowed_visits in scopes.values():assignment_registry.assignment_bundle(allowed_visits)
     roles=[(owner_token,'owner',set(FIELDS)),(tech_token,'technician',{'DEMO-A','DEMO-B'})];vision_lock=threading.Lock()
     root=Path(__file__).resolve().parent
     class Handler(BaseHTTPRequestHandler):
@@ -204,6 +213,12 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
         def do_GET(self):
             if not self.trusted_request():return
             parsed=urlsplit(self.path)
+            if self.path=='/api/assignments' and assignment_registry is not None:
+                auth=self.auth()
+                if not auth:return
+                try:self.reply(200,assignment_registry.assignment_bundle(scopes[auth[0]]))
+                except (ValueError,sqlite3.Error):self.reply(409,{'error':'Assigned snapshot unavailable or inconsistent'})
+                return
             if parsed.path=='/api/archive/page':
                 auth=self.auth()
                 if not auth:return
