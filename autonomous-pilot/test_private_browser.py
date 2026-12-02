@@ -47,12 +47,32 @@ with tempfile.TemporaryDirectory() as tmp:
             tech.get_by_role('button',name='Open assignment',exact=True).click();expect(tech.get_by_text('Sampling point S1 · whole',exact=True)).to_be_visible()
             tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Location matches the sampling point');assert tech.evaluate('events.length')==1
             # Explicit discard only removes the pending original, never the previously saved one.
+            second=tc.new_page();second.goto(url);expect(second.locator('#status')).to_contain_text('Offline profile loaded');second.get_by_role('button',name='Open assignment',exact=True).click()
             tech.locator('input[type=file]').set_input_files({'name':'retake.png','mimeType':'image/png','buffer':raw})
             expect(tech.get_by_role('button',name='Verify location and save')).to_be_enabled()
+            original_id=tech.evaluate("read('profiles','pending-capture').then(x=>x.capture.id)")
+            second.locator('input[type=file]').set_input_files({'name':'competing.png','mimeType':'image/png','buffer':raw})
+            expect(second.locator('#status')).to_contain_text('Pending original not stored')
+            expect(second.get_by_role('button',name='Verify location and save')).to_be_disabled()
+            second.get_by_role('button',name='Discard unsaved picture / retake').click()
+            expect(second.locator('#status')).to_contain_text('discarded by your request')
+            assert tech.evaluate("read('profiles','pending-capture').then(x=>x.capture.id)")==original_id
+            second.close()
             tech.get_by_role('button',name='Discard unsaved picture / retake').click()
             expect(tech.locator('#status')).to_contain_text('discarded by your request')
             assert tech.evaluate("read('profiles','pending-capture').then(x=>x===undefined)")
             assert tech.evaluate('events.length')==1
+            # Expired draft cannot be assigned after recovery; original export remains available.
+            tech.locator('input[type=file]').set_input_files({'name':'expired.png','mimeType':'image/png','buffer':raw})
+            expect(tech.get_by_role('button',name='Verify location and save')).to_be_enabled()
+            tech.evaluate("read('profiles','pending-capture').then(x=>{x.capture.at=new Date(Date.now()-31*60000).toISOString();return write('profiles',x)})")
+            tech.close();tech=tc.new_page();tech.on('pageerror',lambda e:errors.append(str(e)));tech.goto(url)
+            expect(tech.get_by_role('heading',name='Pending original needs attention')).to_be_visible()
+            expect(tech.get_by_role('button',name='Verify location and save')).to_have_count(0)
+            expect(tech.get_by_role('button',name='Export pending original')).to_be_visible()
+            tech.get_by_role('button',name='Discard unsaved picture / retake').click()
+            expect(tech.locator('#status')).to_contain_text('discarded by your request')
+            tech.get_by_role('button',name='Open assignment',exact=True).click()
             tech.get_by_label('Why can you not complete this task?').fill('Need assistance from safe location');tech.get_by_role('button',name='Save help request').click();expect(tech.locator('#status')).to_contain_text('Help saved on this device.')
             tc.set_offline(False);connect(tech,'tech-token');assert a.verify()=={'events':2,'photos':1}
             connect(owner,'owner-token');expect(owner.get_by_text('Assistance: Need assistance from safe location')).to_be_visible();expect(owner.get_by_role('heading',name='Priority review queue')).to_be_visible();expect(owner.get_by_text('Help requested — '+v['fieldId'],exact=False)).to_be_visible();owner.get_by_role('button',name='Calculate suggested visits').click();expect(owner.get_by_text('Suggestions only. No new assignments or access changes saved.')).to_be_visible()
