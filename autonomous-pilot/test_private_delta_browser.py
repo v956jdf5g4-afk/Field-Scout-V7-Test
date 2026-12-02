@@ -29,9 +29,9 @@ with tempfile.TemporaryDirectory() as tmp:
             def sync(page,token='tech-token',status='Sync complete:'):
                 page.locator('#token').fill(token);page.locator('#sync').click();expect(page.locator('#status')).to_contain_text(status,timeout=30000)
             def metrics():
-                return {'upload_body_bytes':sum(len(q.post_data_buffer or b'') for q in requests),'download_body_bytes':sum(len(q.body()) for q in responses),'original_gets':sum('/api/private/original/' in q.url for q in requests),'event_posts':sum(q.url.endswith('/api/private/event') for q in requests)}
+                return {'upload_body_bytes':sum(len(q.post_data_buffer or b'') for q in requests),'download_body_bytes':sum(len(q.body()) for q in responses),'original_gets':sum('/api/private/original/' in q.url for q in requests),'event_posts':sum(q.url.endswith('/api/private/event') for q in requests),'batch_probes':sum(q.url.endswith('/api/private/photo-batch-probe') for q in requests),'manifest_pages':sum('/api/private/page?' in q.url for q in requests)}
             sync(page);assert page.evaluate('events.length')==6;initial=metrics();assert initial['original_gets']==6 and initial['event_posts']==0
-            requests.clear();responses.clear();sync(page);repeat=metrics();assert repeat['original_gets']==0 and repeat['event_posts']==0;assert repeat['upload_body_bytes']+repeat['download_body_bytes']<total/100
+            requests.clear();responses.clear();sync(page);repeat=metrics();assert repeat['original_gets']==0 and repeat['event_posts']==0;assert repeat['upload_body_bytes']+repeat['download_body_bytes']<total/100;assert repeat['batch_probes']==1 and repeat['manifest_pages']==3
             print('DELTA_METRICS '+json.dumps({'original_bytes':total,'initial_download':initial,'unchanged_repeat':repeat},sort_keys=True))
             # Fresh owner device: corrupt first response, correct headers and byte count.
             c=browser.new_context(service_workers='block');other=c.new_page();other.goto(url);expect(other.locator('#status')).to_contain_text('Ready.')
