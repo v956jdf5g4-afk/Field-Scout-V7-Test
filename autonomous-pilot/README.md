@@ -1,4 +1,4 @@
-# Field Scout private synthetic prototype 0.17 — verified synthetic development only
+# Field Scout private synthetic prototype 0.18 candidate — development only
 
 No real customer data, public deployment, paid APIs, automatic field-entry clearance, pesticide or fertilizer recommendations. This is a separate local test application, not a replacement for the deployed V7.3.0 app. Preserve all previous data and packages. The verified source ZIP contains no private records, secrets or installed environment.
 
@@ -60,6 +60,10 @@ Synchronization checks original SHA-256, byte size, MIME and immutable record co
 ## Bounded metadata batching (0.17)
 
 The paired browser and server use batches of at most 16 photo receipts or manifest events, with a 256 KiB metadata ceiling. Every original is still hash-checked, scope is enforced, missing originals are transferred separately and interrupted sync is safe to retry. Legacy single-record requests remain supported. Exact source head f3d6955ba496c94f2226976e72977cddbc9820ea passed full CI 46784165398 and quadrat CI 46784165410. Six unchanged photos required one receipt batch and three metadata pages, no original transfers. Do not use for real data or infer physical device performance. All-record scans remain a scalability limitation.
+
+## Sampling-point guidance (0.18 candidate)
+
+Before capture, check location from a safe stationary place. Confirm the point only when field and radius plus GPS accuracy pass. Inside the authorized field, a coarse straight-line direction may be displayed; it is not a route, permission to enter, or proof of safety. Otherwise request help. Preview creates no evidence, expires, and save obtains a separate fresh fix. Synthetic candidate pending CI; physical phone and field testing remain open.
 
 ## Independent recovery
 
