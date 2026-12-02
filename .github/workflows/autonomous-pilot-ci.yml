@@ -59,13 +59,13 @@ jobs:
           files=git('ls-tree','-r','--name-only','HEAD','--','autonomous-pilot').decode().splitlines()
           allowed={'.py','.html','.js','.md','.txt','.json','.svg','.cmd','.scad'}
           if not files or any(Path(f).suffix.lower() not in allowed for f in files):raise ValueError('Unexpected file in synthetic package')
-          with zipfile.ZipFile(root/'Field_Scout_Prototype_0_17.zip','x',compression=zipfile.ZIP_DEFLATED) as z:
+          with zipfile.ZipFile(root/'Field_Scout_Prototype_0_18.zip','x',compression=zipfile.ZIP_DEFLATED) as z:
               for f in files:z.writestr(f.removeprefix('autonomous-pilot/'),git('show','HEAD:'+f))
               z.writestr('BUILD_INFO.txt','Tested merged checkout: '+git('rev-parse','HEAD').decode().strip()+'\nBranch head: '+os.environ['PILOT_HEAD']+'\nCI run: '+os.environ['GITHUB_RUN_ID']+'\nAll preceding CI steps passed. Synthetic only.\n')
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: verified-synthetic-private-0-17
-          path: Field_Scout_Prototype_0_17.zip
+          name: verified-synthetic-private-0-18
+          path: Field_Scout_Prototype_0_18.zip
           retention-days: 7
           if-no-files-found: error
