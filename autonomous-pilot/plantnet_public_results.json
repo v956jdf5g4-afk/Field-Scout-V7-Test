@@ -1,0 +1,244 @@
+{
+  "run": 46556729056,
+  "job": 142333575774,
+  "commit": "792c2e2d1453c233fd312d8e26b15ae952400981",
+  "artifact_sha256": "727efa5d1656833a801c7956947f3842cfce3728549a9cfd4fb28b2727b1529d",
+  "metrics": {
+    "dataset": "Project-AgML/weed_crop_detection",
+    "dataset_revision": "f0674891754330d73b6e721642ab470fe952a398",
+    "model": "PlantNet/mobilenetv4-hybrid-m-plantclef2024",
+    "model_revision": "68d5fb48ce03173dc18026a0465276e89b6b6961",
+    "onnx_sha256": "301324bef838157b8d5b56a98ce90e1210125c3ff2a20a9ce93844e8989987a2",
+    "labels_sha256": "1226fcbab5441062429cb7e332b89e657b4f15757f0d28a6db6787584c024c41",
+    "target_vocabulary": [
+      "amaranthus retroflexus",
+      "amaranthus tuberculatus",
+      "ambrosia artemisiifolia",
+      "bassia scoparia",
+      "erigeron canadensis"
+    ],
+    "samples_by_label": {
+      "amaranthus retroflexus": 5,
+      "bassia scoparia": 5,
+      "ambrosia artemisiifolia": 5,
+      "lens culinaris": 1,
+      "amaranthus tuberculatus": 5,
+      "brassica napus": 4,
+      "erigeron canadensis": 4
+    },
+    "downloaded_image_bytes": 41692849,
+    "scope": "public annotated single-plant bounding-box crops; not representative phone imagery or independent field/season validation",
+    "scores": [
+      {
+        "holdout_examples": 29,
+        "threshold": 0.5,
+        "accepted": 2,
+        "abstained_or_missing": 27,
+        "coverage": 0.06896551724137931,
+        "accepted_precision": 1,
+        "overall_correct_fraction": 0.06896551724137931,
+        "per_species": {
+          "amaranthus retroflexus": {
+            "support": 5,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 5
+          },
+          "amaranthus tuberculatus": {
+            "support": 5,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 5
+          },
+          "ambrosia artemisiifolia": {
+            "support": 5,
+            "accepted_predictions": 2,
+            "precision": 1,
+            "recall_including_abstentions": 0.4,
+            "missed_or_abstained": 3
+          },
+          "bassia scoparia": {
+            "support": 5,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 5
+          },
+          "brassica napus": {
+            "support": 4,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 4
+          },
+          "erigeron canadensis": {
+            "support": 4,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 4
+          },
+          "lens culinaris": {
+            "support": 1,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 1
+          }
+        },
+        "gate": "not automatically passed: require independent field/season data, representative image types, adequate per-species sample sizes and agronomic review"
+      },
+      {
+        "holdout_examples": 29,
+        "threshold": 0.9,
+        "accepted": 1,
+        "abstained_or_missing": 28,
+        "coverage": 0.034482758620689655,
+        "accepted_precision": 1,
+        "overall_correct_fraction": 0.034482758620689655,
+        "per_species": {
+          "amaranthus retroflexus": {
+            "support": 5,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 5
+          },
+          "amaranthus tuberculatus": {
+            "support": 5,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 5
+          },
+          "ambrosia artemisiifolia": {
+            "support": 5,
+            "accepted_predictions": 1,
+            "precision": 1,
+            "recall_including_abstentions": 0.2,
+            "missed_or_abstained": 4
+          },
+          "bassia scoparia": {
+            "support": 5,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 5
+          },
+          "brassica napus": {
+            "support": 4,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 4
+          },
+          "erigeron canadensis": {
+            "support": 4,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 4
+          },
+          "lens culinaris": {
+            "support": 1,
+            "accepted_predictions": 0,
+            "precision": null,
+            "recall_including_abstentions": 0,
+            "missed_or_abstained": 1
+          }
+        },
+        "gate": "not automatically passed: require independent field/season data, representative image types, adequate per-species sample sizes and agronomic review"
+      }
+    ]
+  },
+  "taxonomy_audit": {
+    "examples": [
+      {
+        "species_id": "1355868",
+        "species": "Lactuca virosa L.",
+        "genus": "Lactuca",
+        "family": "Asteraceae"
+      },
+      {
+        "species_id": "1355869",
+        "species": "Crepis capillaris (L.) Wallr.",
+        "genus": "Crepis",
+        "family": "Asteraceae"
+      },
+      {
+        "species_id": "1355870",
+        "species": "Crepis foetida L.",
+        "genus": "Crepis",
+        "family": "Asteraceae"
+      }
+    ],
+    "matches": [
+      {
+        "raw": "Ambrosia artemisiifolia L.",
+        "mapped": "ambrosia artemisiifolia"
+      },
+      {
+        "raw": "Amaranthus retroflexus L.",
+        "mapped": "amaranthus retroflexus"
+      },
+      {
+        "raw": "Erigeron canadensis L.",
+        "mapped": "erigeron canadensis"
+      },
+      {
+        "raw": "Bassia scoparia (L.) A.J.Scott",
+        "mapped": "bassia scoparia"
+      },
+      {
+        "raw": "Amaranthus tuberculatus (Moq.) J.D.Sauer",
+        "mapped": "amaranthus tuberculatus"
+      }
+    ],
+    "relevant_names": [
+      "Ambrosia artemisiifolia L.",
+      "Amaranthus retroflexus L.",
+      "Fumana scoparia Pomel",
+      "Artemisia scoparia Waldst. & Kit.",
+      "Erica scoparia L.",
+      "Elodea canadensis Michx.",
+      "Erigeron canadensis L.",
+      "Solidago canadensis L.",
+      "Bassia scoparia (L.) A.J.Scott",
+      "Amaranthus tuberculatus (Moq.) J.D.Sauer"
+    ]
+  },
+  "logged_predictions_rounded": [
+    "row-4-box-6 truth= amaranthus retroflexus prediction= amaranthus blitum score= 0.58",
+    "row-9-box-5 truth= bassia scoparia prediction= satureja hortensis score= 0.072",
+    "row-0-box-0 truth= ambrosia artemisiifolia prediction= ambrosia artemisiifolia score= 0.265",
+    "row-11-box-0 truth= ambrosia artemisiifolia prediction= ambrosia artemisiifolia score= 0.883",
+    "row-2-box-5 truth= amaranthus retroflexus prediction= origanum majorana score= 0.392",
+    "row-6-box-5 truth= lens culinaris prediction= schinus terebinthifolia score= 0.27",
+    "row-3-box-4 truth= amaranthus retroflexus prediction= salpichroa origanifolia score= 0.074",
+    "row-5-box-5 truth= amaranthus tuberculatus prediction= amaranthus spinosus score= 0.326",
+    "row-8-box-3 truth= bassia scoparia prediction= gazania rigens score= 0.133",
+    "row-10-box-1 truth= amaranthus retroflexus prediction= amaranthus blitum score= 0.324",
+    "row-147-box-7 truth= ambrosia artemisiifolia prediction= ambrosia artemisiifolia score= 0.22",
+    "row-140-box-13 truth= ambrosia artemisiifolia prediction= roemeria sicula score= 0.092",
+    "row-142-box-2 truth= brassica napus prediction= cardamine hirsuta score= 0.084",
+    "row-145-box-3 truth= brassica napus prediction= brassica fruticulosa score= 0.185",
+    "row-151-box-13 truth= erigeron canadensis prediction= allium sativum score= 0.006",
+    "row-143-box-6 truth= bassia scoparia prediction= gaillardia pulchella score= 0.039",
+    "row-146-box-1 truth= brassica napus prediction= rumex spinosus score= 0.146",
+    "row-141-box-1 truth= brassica napus prediction= brassica fruticulosa score= 0.143",
+    "row-148-box-12 truth= ambrosia artemisiifolia prediction= ambrosia artemisiifolia score= 0.923",
+    "row-289-box-11 truth= amaranthus retroflexus prediction= amaranthus blitum score= 0.499",
+    "row-282-box-7 truth= bassia scoparia prediction= satureja hortensis score= 0.307",
+    "row-287-box-6 truth= amaranthus tuberculatus prediction= amaranthus spinosus score= 0.544",
+    "row-286-box-5 truth= bassia scoparia prediction= chaenorhinum minus score= 0.041",
+    "row-285-box-4 truth= amaranthus tuberculatus prediction= amaranthus spinosus score= 0.49",
+    "row-425-box-7 truth= amaranthus tuberculatus prediction= amaranthus viridis score= 0.325",
+    "row-569-box-14 truth= erigeron canadensis prediction= callitriche stagnalis score= 0.361",
+    "row-564-box-10 truth= amaranthus tuberculatus prediction= persicaria maculosa score= 0.137",
+    "row-568-box-10 truth= erigeron canadensis prediction= adiantum capillus-veneris score= 0.261",
+    "row-571-box-11 truth= erigeron canadensis prediction= allium ampeloprasum score= 0.034"
+  ],
+  "decision": "Reject for autonomous regional weed identification. No threshold tuning on holdout."
+}
