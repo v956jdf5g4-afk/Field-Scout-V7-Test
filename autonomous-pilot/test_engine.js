@@ -9,6 +9,7 @@ const site={id:'S1',longitude:x+.001,latitude:y+.001,radiusM:10};
 const guide=(p=fix(),f=a,s=site,yr=year)=>E.pointGuidance(p,f,s,yr,now);
 check('point guidance matches accepted capture radius',()=>assert.deepEqual(guide(),{state:'at-point'}));
 check('point guidance does not guess when GPS uncertainty exceeds point radius',()=>assert.equal(guide(fix(site.longitude,site.latitude,12)).state,'point-uncertain'));
+check('point guidance withholds direction when error exceeds half estimated distance',()=>assert.equal(guide(fix(site.longitude,site.latitude-.0001,8)).state,'point-uncertain'));
 check('point guidance shows coarse north from valid southern position',()=>assert.deepEqual(guide(fix(site.longitude,site.latitude-.0002)),{state:'away',distanceM:20,direction:'north'}));
 check('point guidance shows coarse east from valid western position',()=>assert.deepEqual(guide(fix(site.longitude-.0003,site.latitude)),{state:'away',distanceM:25,direction:'east'}));
 for(const [name,p,f,s,yr] of [['outside',fix(x+.01),a,site,year],['stale',fix(site.longitude,site.latitude,4,now-31000),a,site,year],['poor accuracy',fix(site.longitude,site.latitude,30),a,site,year],['wrong year',fix(),a,site,2026],['boundary',fix(x+.002),a,site,year]])check('point guidance withholds direction: '+name,()=>assert.equal(guide(p,f,s,yr).state,'field-uncertain'));
