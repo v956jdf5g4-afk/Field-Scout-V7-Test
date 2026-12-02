@@ -268,8 +268,8 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
                 auth=self.auth()
                 if not auth:return
                 try:
-                    query=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=4)
-                    if set(query)-{'phase','after','upper','manifest'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,16}',v[0]) for v in query.values()):raise Rejected('Invalid sync cursor')
+                    query=parse_qs(parsed.query,strict_parsing=True,keep_blank_values=True,max_num_fields=5)
+                    if set(query)-{'phase','after','upper','manifest','limit'} or any(len(v)!=1 or not re.fullmatch(r'[0-9]{1,16}',v[0]) for v in query.values()):raise Rejected('Invalid sync cursor')
                     params={k:int(v[0]) for k,v in query.items()};self.reply(200,private_evidence.page(auth[0],auth[1],**params))
                 except (ValueError,TypeError):self.reply(400,{'error':'Invalid or unavailable private sync page; restart replay'})
                 except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
@@ -323,6 +323,16 @@ def make_server(archive,owner_token,tech_token,port=0,provider=None,monitor=None
             except Rejected as e:self.reply(409,{'error':str(e)})
         def do_POST(self):
             if not self.trusted_request():return
+            if self.path=='/api/private/photo-batch-probe' and private_evidence is not None:
+                auth=self.auth()
+                if not auth:return
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if not 0<size<=256*1024:raise Rejected('Invalid photo batch size')
+                    self.reply(200,private_evidence.photo_batch_probe(json.loads(self.rfile.read(size)),auth[0],auth[1]))
+                except (ValueError,TypeError,KeyError):self.reply(400,{'error':'Photo batch rejected; check scope or immutable evidence conflict; keep originals'})
+                except sqlite3.Error:self.reply(503,{'error':'Storage unavailable; retry safely'})
+                return
             if self.path=='/api/private/photo-probe' and private_evidence is not None:
                 auth=self.auth()
                 if not auth:return
