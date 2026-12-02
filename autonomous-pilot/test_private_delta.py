@@ -63,6 +63,17 @@ class Delta(unittest.TestCase):
         self.assertEqual(self.a.page('technician',self.scope,phase=1,upper=p['upper'],manifest=1,limit=16)['events'],[])
         for kwargs in ({'limit':2},{'manifest':1,'limit':17},{'manifest':1,'limit':True}):
             with self.assertRaises(EvidenceError):self.a.page('owner',self.scope,**kwargs)
+    def test_batch_highwater_and_count_bound(self):
+        for i in range(19):
+            self.a.ingest(package(event(self.m,ident=f'H{i}',kind='help')),'technician',self.scope)
+        p=self.a.page('technician',self.scope,manifest=1,limit=16)
+        self.assertEqual(len(p['events']),16)
+        self.a.ingest(package(event(self.m,ident='LATER',kind='help')),'technician',self.scope)
+        q=self.a.page('technician',self.scope,after=p['after'],upper=p['upper'],manifest=1,limit=16)
+        self.assertEqual([x['id'] for x in p['events']+q['events']],[f'H{i}' for i in range(19)])
+        self.assertEqual(len(q['events']),3)
+        self.assertEqual(self.a.page('technician',self.scope,after=q['after'],upper=p['upper'],manifest=1,limit=16)['phase'],1)
+        self.assertEqual(self.a.page('technician',self.scope,after=q['after'],manifest=1,limit=16)['events'][0]['id'],'LATER')
     def test_binary_http_and_probe_access(self):
         self.ingest();scopes={'owner':{v['id'] for v in self.m['visits']},'technician':{self.other['id']}};s=make_server(None,'owner','tech',assignment_registry=self.r,assignment_scopes=scopes,private_evidence=self.a);t=threading.Thread(target=s.serve_forever,daemon=True);t.start();url=f'http://127.0.0.1:{s.server_port}'
         def req(path,token=None,body=None):
