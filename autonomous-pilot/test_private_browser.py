@@ -32,10 +32,27 @@ with tempfile.TemporaryDirectory() as tmp:
             buf=io.BytesIO();im.save(buf,format='PNG');raw=buf.getvalue()
             tech.locator('input[type=file]').set_input_files({'name':'test.png','mimeType':'image/png','buffer':raw});expect(tech.get_by_role('button',name='Verify location and save')).to_be_enabled();tech.locator('#monitorLink').click();expect(tech.locator('#status')).to_contain_text('Finish saving');assert tech.url.endswith('/private/')
             tc.set_geolocation({'latitude':site['latitude']+.01,'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Verify location and save').click();expect(tech.locator('#status')).to_contain_text('picture retained')
+            # Simulate process termination after selection and failed GPS; no event assigned yet.
+            assert tech.evaluate("read('profiles','pending-capture').then(x=>x.photo.size)") == len(raw)
+            assert tech.evaluate('events.length')==0
+            tech.evaluate('navigator.serviceWorker.ready');tech.wait_for_function('navigator.serviceWorker.controller !== null')
+            tech.close();tc.set_offline(True);tech=tc.new_page();tech.on('pageerror',lambda e:errors.append(str(e)));tech.goto(url)
+            expect(tech.locator('#status')).to_contain_text('Pending original recovered')
+            assert tech.evaluate('events.length')==0
+            expect(tech.locator('input[type=file]')).to_be_disabled();expect(tech.get_by_role('button',name='Export pending original')).to_be_visible()
             tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Verify location and save').click();expect(tech.locator('#status')).to_contain_text('Original saved on this device.')
+            assert tech.evaluate("read('profiles','pending-capture').then(x=>x===undefined)")
+            assert tech.evaluate("events[0].photo.arrayBuffer().then(b=>Array.from(new Uint8Array(b)))")==list(raw)
             assert tech.evaluate('events.length')==1;tech.evaluate('navigator.serviceWorker.ready');tech.wait_for_function('navigator.serviceWorker.controller !== null');tc.set_offline(True);tech.reload();expect(tech.locator('#status')).to_contain_text('Offline profile loaded');assert tech.evaluate('events.length')==1
             tech.get_by_role('button',name='Open assignment',exact=True).click();expect(tech.get_by_text('Sampling point S1 · whole',exact=True)).to_be_visible()
             tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Location matches the sampling point');assert tech.evaluate('events.length')==1
+            # Explicit discard only removes the pending original, never the previously saved one.
+            tech.locator('input[type=file]').set_input_files({'name':'retake.png','mimeType':'image/png','buffer':raw})
+            expect(tech.get_by_role('button',name='Verify location and save')).to_be_enabled()
+            tech.get_by_role('button',name='Discard unsaved picture / retake').click()
+            expect(tech.locator('#status')).to_contain_text('discarded by your request')
+            assert tech.evaluate("read('profiles','pending-capture').then(x=>x===undefined)")
+            assert tech.evaluate('events.length')==1
             tech.get_by_label('Why can you not complete this task?').fill('Need assistance from safe location');tech.get_by_role('button',name='Save help request').click();expect(tech.locator('#status')).to_contain_text('Help saved on this device.')
             tc.set_offline(False);connect(tech,'tech-token');assert a.verify()=={'events':2,'photos':1}
             connect(owner,'owner-token');expect(owner.get_by_text('Assistance: Need assistance from safe location')).to_be_visible();expect(owner.get_by_role('heading',name='Priority review queue')).to_be_visible();expect(owner.get_by_text('Help requested — '+v['fieldId'],exact=False)).to_be_visible();owner.get_by_role('button',name='Calculate suggested visits').click();expect(owner.get_by_text('Suggestions only. No new assignments or access changes saved.')).to_be_visible()
