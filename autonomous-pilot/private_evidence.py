@@ -11,6 +11,8 @@ from archive import parse_photo,Rejected,SYNC_MAX,MAX_PHOTO
 FORMAT='field-scout-private-evidence-v1'
 MANIFEST_FORMAT='field-scout-private-evidence-manifest-v1'
 VERSION=92
+BATCH_LIMIT=16
+BATCH_BYTES=256*1024
 HEX=re.compile(r'[a-f0-9]{64}\Z')
 BASE={'id','type','visit','snapshotId','snapshotSha256','field','year','geometryVersion','site','at'}
 EXTRA={'photo':{'task','fixture','location','quality','photo'},'help':{'task','reason'},'no_target':{'groundId','reason','location','fixture'},'review':{'note','evidenceIds'},'resolved':{'target'}}
@@ -122,14 +124,33 @@ class PrivateEvidence:
         return m
     def photo_probe(self,descriptor,role,allowed_visits):
         """Read-only exact metadata + actual-byte digest receipt; never inserts a row."""
+        self._validate_probe(descriptor,role,allowed_visits)
+        with self.db() as db:
+            return {'present':self._probe_row(db,descriptor)}
+    def _validate_probe(self,descriptor,role,allowed_visits):
         require(role in ('owner','technician') and isinstance(descriptor,dict) and descriptor.get('type')=='photo' and set(descriptor)==BASE|EXTRA['photo'],'Invalid photo probe')
         require(valid_id(descriptor.get('id')) and valid_id(descriptor.get('visit')) and descriptor['visit'] in allowed_visits,'Visit not authorized')
         ph=descriptor['photo'];require(isinstance(ph,dict) and set(ph)=={'sha256','mime','bytes'} and isinstance(ph['sha256'],str) and HEX.fullmatch(ph['sha256']) and ph['mime'] in ('image/jpeg','image/png','image/webp') and type(ph['bytes']) is int and 0<ph['bytes']<=MAX_PHOTO,'Invalid photo descriptor')
+    def _probe_row(self,db,descriptor):
+        row=db.execute("SELECT * FROM private_events WHERE id=? AND visit=?",(descriptor['id'],descriptor['visit'])).fetchone()
+        if row is None:return False
+        require(row['type']=='photo' and same_json(self._unpack(row,manifest=True),descriptor),'Conflicting immutable photo ID or original bytes')
+        return True
+    def photo_batch_probe(self,descriptors,role,allowed_visits):
+        """Bounded read-only batch. Entire request fails on any invalid or conflicting item."""
+        require(isinstance(descriptors,list) and 1<=len(descriptors)<=BATCH_LIMIT,'Invalid photo batch size')
+        require(len(json.dumps(descriptors,allow_nan=False).encode())<=BATCH_BYTES,'Photo batch exceeds metadata limit')
+        allowed_visits=set(allowed_visits)
+        seen=set();receipts=[]
+        for d in descriptors:
+            self._validate_probe(d,role,allowed_visits)
+            require(d['id'] not in seen,'Duplicate photo descriptor')
+            seen.add(d['id'])
         with self.db() as db:
-            row=db.execute("SELECT * FROM private_events WHERE id=? AND visit=?",(descriptor['id'],descriptor['visit'])).fetchone()
-            if row is None:return {'present':False}
-            require(row['type']=='photo' and same_json(self._unpack(row,manifest=True),descriptor),'Conflicting immutable photo ID or original bytes')
-            return {'present':True}
+            db.execute('BEGIN')
+            for d in descriptors:
+                receipts.append({'id':d['id'],'present':self._probe_row(db,d)})
+        return {'receipts':receipts}
     def original(self,ident,role,allowed_visits):
         require(role in ('owner','technician') and valid_id(ident),'Image unavailable')
         with self.db() as db:
@@ -137,9 +158,10 @@ class PrivateEvidence:
             require(row is not None and row['visit'] in allowed_visits,'Image unavailable')
             self._unpack(row,manifest=True)
             return row['mime'],row['original']
-    def page(self,role,allowed_visits,phase=0,after=0,upper=None,manifest=0):
+    def page(self,role,allowed_visits,phase=0,after=0,upper=None,manifest=0,limit=1):
         require(role in ('owner','technician') and type(phase) is int and phase in (0,1) and type(after) is int and 0<=after<=2**53-1 and (upper is None or type(upper) is int and after<=upper<=2**53-1),'Invalid private replay cursor')
         require(type(manifest) is int and manifest in (0,1),'Invalid manifest mode')
+        require(type(limit) is int and 1<=limit<=BATCH_LIMIT and (manifest or limit==1),'Invalid manifest batch size')
         visits=sorted(set(allowed_visits))
         with self.db() as db:
             db.execute('BEGIN');latest=db.execute('SELECT COALESCE(MAX(rowid),0) FROM private_events').fetchone()[0];ceiling=latest if upper is None else upper
@@ -149,12 +171,16 @@ class PrivateEvidence:
             sql='SELECT rowid,* FROM private_events WHERE rowid>? AND rowid<=? AND visit IN ('+','.join('?' for _ in visits)+')'
             if role=='technician':sql+=" AND type IN ('photo','help','no_target','resolved')"
             sql+=" AND type IN ('review','resolved')" if phase==1 else " AND type IN ('photo','help','no_target')"
-            row=db.execute(sql+' ORDER BY rowid LIMIT 1',(after,ceiling,*visits)).fetchone()
-            if row is None:
+            for row in db.execute(sql+' ORDER BY rowid LIMIT ?',(after,ceiling,*visits,limit)):
+                m=self._unpack(row,manifest=bool(manifest))
+                candidate={**result,'events':result['events']+[m],'after':row['rowid']}
+                if len(json.dumps(candidate,allow_nan=False).encode())>(BATCH_BYTES if manifest and limit>1 else SYNC_MAX):
+                    require(bool(result['events']),'Stored event exceeds bounded replay size')
+                    break
+                result=candidate
+            if not result['events']:
                 if phase==0:result.update(phase=1,after=0)
                 else:result['done']=True
-            else:
-                m=self._unpack(row,manifest=bool(manifest));result.update(events=[m],after=row['rowid']);require(len(json.dumps(result,allow_nan=False).encode())<=SYNC_MAX,'Stored event exceeds bounded replay size')
             return result
     def verify(self):
         with self.db() as db:
