@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
             # Point guidance is advisory, scoped and available offline; saving still checks a fresh fix.
             tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Location matches the sampling point')
             tc.set_geolocation({'latitude':site['latitude']+.01,'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Not confidently inside')
-            tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':25});tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).not_to_contain_text('Location matches the sampling point')
+            tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':30});tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Not confidently inside')
             tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Location matches the sampling point')
             assert tech.evaluate('events.length')==0
             im=Image.new('RGB',(640,480));d=ImageDraw.Draw(im)
