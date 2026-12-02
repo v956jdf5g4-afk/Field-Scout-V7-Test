@@ -15,7 +15,7 @@ Use a fresh extracted verified package and a new trial directory. Keep every pri
 | Check location at assigned point, from a safe location outside it, and with network disabled | Correct point confirmed only with reliable fix; outside/uncertain prompts help, no route or entry authorization; no evidence created by check |\n| Capture ground photo | Actual camera opens; original JPEG/PNG/WebP accepted, not silently converted. HEIC-only capture is an unresolved compatibility gate |
 | Verify location and save | Current sufficiently accurate fix accepted; original retained |
 | Attempt save from a safe location outside the invented polygon | Refusal; pending picture remains available, not discarded |
-| Return to approved test point, retry | Saved once, no duplicate event |
+| Close app after screened photo and failed GPS, reopen offline within 30 minutes | Pending original and same assignment recovered; no completed record until fresh location passes |\n| Return to approved test point, retry | Saved once, exact original retained, pending slot cleared, no duplicate event |\n| Test stale pending capture, or explicitly choose retake in separate synthetic trial | Stale capture cannot be assigned, export remains available; discard only removes the selected pending photo |
 | Photograph an actual noncustomer test target, or explicitly record no distinct visible target after ground photo | Correct outcome; no fabricated whole/detail images; no absence claim |
 | Disable network and reload already opened page | Cached assignment and local evidence persist; safe offline collection works |
 | Reconnect and synchronize twice | All authorized evidence present once, with originals and hashes; no owner judgment exposed |
