@@ -12,7 +12,7 @@ Use a fresh extracted verified package and a new trial directory. Keep every pri
 |---|---|
 | Open private HTTPS app and connect as technician | No security warning; only assigned visits visible |
 | Open the current assignment | One task and sampling instructions visible |
-| Capture ground photo | Actual camera opens; original JPEG/PNG/WebP accepted, not silently converted. HEIC-only capture is an unresolved compatibility gate |
+| Check location at assigned point, from a safe location outside it, and with network disabled | Correct point confirmed only with reliable fix; outside/uncertain prompts help, no route or entry authorization; no evidence created by check |\n| Capture ground photo | Actual camera opens; original JPEG/PNG/WebP accepted, not silently converted. HEIC-only capture is an unresolved compatibility gate |
 | Verify location and save | Current sufficiently accurate fix accepted; original retained |
 | Attempt save from a safe location outside the invented polygon | Refusal; pending picture remains available, not discarded |
 | Return to approved test point, retry | Saved once, no duplicate event |
