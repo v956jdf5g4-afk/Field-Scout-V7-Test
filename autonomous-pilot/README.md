@@ -1,4 +1,4 @@
-# Field Scout private synthetic prototype 0.18 — verified synthetic development only
+# Field Scout private synthetic prototype 0.19 candidate — development only
 
 No real customer data, public deployment, paid APIs, automatic field-entry clearance, pesticide or fertilizer recommendations. This is a separate local test application, not a replacement for the deployed V7.3.0 app. Preserve all previous data and packages. The verified source ZIP contains no private records, secrets or installed environment.
 
@@ -64,6 +64,10 @@ The paired browser and server use batches of at most 16 photo receipts or manife
 ## Sampling-point guidance (0.18)
 
 Before capture, check location from a safe stationary place. Confirm the point only when field and radius plus GPS accuracy pass. Inside the authorized field, a coarse straight-line direction may be displayed; it is not a route, permission to enter, or proof of safety. Otherwise request help. Preview creates no evidence, expires, and save obtains a separate fresh fix. Exact head 946ae7dc8993d80c75d4111931a799abc20aca3f passed full CI 46784990950 and quadrat 46784990958. Save location is not proof of original capture location; physical phone and field testing remain open.
+
+## Pending original recovery (0.19 candidate)
+
+After technical screening, accepted original is stored locally before final save. A pending photo is not assigned or synced. Reopen the same profile to recover it; save only within 30 minutes and with fresh GPS at the original assigned point. If expired or blocked, export the original and explicitly discard/retake; do not reassign. Failed storage: export or retry before leaving. Candidate pending CI. Resolve or export pending original before device backup, upgrade or rollback. Browser storage eviction and actual iPhone handling still require testing.
 
 ## Independent recovery
 
