@@ -5,6 +5,14 @@ check('inside correct field and correct geometry version',()=>assert.deepEqual(a
 for(const [name,p,f,yr] of [['boundary',fix(x+.002),[a,b],year],['overlap',fix(),[a,{...a,id:'B'}],year],['stale',fix(x+.001,y+.001,4,now-31000),[a],year],['future fix',fix(x+.001,y+.001,4,now+1),[a],year],['imprecise',fix(x+.001,y+.001,26),[a],year],['zero accuracy',fix(x+.001,y+.001,0),[a],year],['outside',fix(x+.01),[a],year],['wrong year',fix(),[a],2026],['hole',fix(),[field('A',[a.geometry.coordinates[0],ring(x+.0008,y+.0008,x+.0012,y+.0012)])],year],['invalid closed ring',fix(),[field('A',[[[x,y],[x+.002,y],[x+.002,y+.002],[x,y+.002]]])],year],['duplicate ID',fix(),[a,a],year]])check('reject '+name,()=>assert.equal(assign(p,f,yr).state,'uncertain'));
 check('multipolygon second part',()=>assert.equal(assign(fix(),[field('M',[[ring(x+.01,y,x+.012,y+.002)],[a.geometry.coordinates[0]]],year,'MultiPolygon')]).fieldId,'M'));
 check('distant field ignored',()=>assert.equal(assign(fix(),[a,field('F',[ring(-90,40,-89.999,40.001)])]).fieldId,'A'));
+const site={id:'S1',longitude:x+.001,latitude:y+.001,radiusM:10};
+const guide=(p=fix(),f=a,s=site,yr=year)=>E.pointGuidance(p,f,s,yr,now);
+check('point guidance matches accepted capture radius',()=>assert.deepEqual(guide(),{state:'at-point'}));
+check('point guidance does not guess when GPS uncertainty exceeds point radius',()=>assert.equal(guide(fix(site.longitude,site.latitude,12)).state,'point-uncertain'));
+check('point guidance shows coarse north from valid southern position',()=>assert.deepEqual(guide(fix(site.longitude,site.latitude-.0002)),{state:'away',distanceM:20,direction:'north'}));
+check('point guidance shows coarse east from valid western position',()=>assert.deepEqual(guide(fix(site.longitude-.0003,site.latitude)),{state:'away',distanceM:25,direction:'east'}));
+for(const [name,p,f,s,yr] of [['outside',fix(x+.01),a,site,year],['stale',fix(site.longitude,site.latitude,4,now-31000),a,site,year],['poor accuracy',fix(site.longitude,site.latitude,30),a,site,year],['wrong year',fix(),a,site,2026],['boundary',fix(x+.002),a,site,year]])check('point guidance withholds direction: '+name,()=>assert.equal(guide(p,f,s,yr).state,'field-uncertain'));
+check('point guidance rejects invalid radius',()=>assert.equal(guide(fix(),a,{...site,radiusM:0}).state,'unavailable'));
 const pixels=(fn)=>{const data=new Uint8ClampedArray(32*32*4);for(let i=0;i<1024;i++)data.set([...Array(3).fill(fn(i%32,Math.floor(i/32))),255],i*4);return data};
 for(const [name,value] of [['dark',0],['overexposed',255],['flat',120]])check('quality retake '+name,()=>assert.equal(E.evidenceQuality(pixels(()=>value),32,32).state,'retake'));
 check('quality accepts textured test pattern only',()=>assert.equal(E.evidenceQuality(pixels((x,y)=>(x+y)%2?60:200),32,32).state,'basic-pass'));
