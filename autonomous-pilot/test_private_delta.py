@@ -41,6 +41,28 @@ class Delta(unittest.TestCase):
     def test_manifest_legacy_and_dependency_order(self):
         self.ingest();review=event(self.m,ident='R1',kind='review')|{'note':'Synthetic','evidenceIds':[self.e['id']]};self.a.ingest(package(review),'owner',self.scope)
         p=self.a.page('owner',self.scope,manifest=1);self.assertEqual(p['format'],MANIFEST_FORMAT);self.assertEqual(p['events'],[self.desc]);self.assertEqual(self.a.page('owner',self.scope)['events'],[self.e]);self.assertEqual(self.a.page('owner',self.scope,phase=1,upper=p['upper'],manifest=1)['events'],[review]);self.assertEqual(self.a.page('technician',self.scope,phase=1,upper=p['upper'],manifest=1)['events'],[])
+    def test_batch_probe_all_or_error(self):
+        self.ingest();missing={**self.desc,'id':'MISSING'}
+        before=self.a.path.read_bytes()
+        self.assertEqual(self.a.photo_batch_probe([self.desc,missing],'owner',self.scope),{'receipts':[{'id':self.desc['id'],'present':True},{'id':'MISSING','present':False}]})
+        for rows in ([],[self.desc]*17,[self.desc,self.desc],[self.desc,{**missing,'visit':self.other['id']}],[{**self.desc,'photo':{**self.desc['photo'],'sha256':'0'*64}}]):
+            with self.assertRaises(EvidenceError):self.a.photo_batch_probe(rows,'owner',self.scope)
+        self.assertEqual(self.a.path.read_bytes(),before)
+    def test_batched_manifest_cursor_scope_and_legacy(self):
+        self.ingest()
+        second=event(self.m,ident='P2',site=1)
+        self.a.ingest(package(second),'technician',self.scope)
+        review=event(self.m,ident='R1',kind='review')|{'note':'Synthetic','evidenceIds':[self.e['id']]}
+        self.a.ingest(package(review),'owner',self.scope)
+        p=self.a.page('owner',self.scope,manifest=1,limit=16)
+        self.assertEqual(p['events'],[self.desc,describe(second)])
+        self.assertEqual(self.a.page('owner',self.scope,manifest=1)['events'],[self.desc])
+        q=self.a.page('owner',self.scope,after=p['after'],upper=p['upper'],manifest=1,limit=16)
+        self.assertEqual((q['phase'],q['after'],q['events']),(1,0,[]))
+        self.assertEqual(self.a.page('owner',self.scope,phase=1,upper=p['upper'],manifest=1,limit=16)['events'],[review])
+        self.assertEqual(self.a.page('technician',self.scope,phase=1,upper=p['upper'],manifest=1,limit=16)['events'],[])
+        for kwargs in ({'limit':2},{'manifest':1,'limit':17},{'manifest':1,'limit':True}):
+            with self.assertRaises(EvidenceError):self.a.page('owner',self.scope,**kwargs)
     def test_binary_http_and_probe_access(self):
         self.ingest();scopes={'owner':{v['id'] for v in self.m['visits']},'technician':{self.other['id']}};s=make_server(None,'owner','tech',assignment_registry=self.r,assignment_scopes=scopes,private_evidence=self.a);t=threading.Thread(target=s.serve_forever,daemon=True);t.start();url=f'http://127.0.0.1:{s.server_port}'
         def req(path,token=None,body=None):
@@ -55,6 +77,12 @@ class Delta(unittest.TestCase):
             with req(original,'owner') as r:
                 self.assertEqual(r.headers['Cache-Control'],'no-store');self.assertEqual(r.headers['Content-Type'],'image/png');self.assertEqual(hashlib.sha256(r.read()).hexdigest(),self.desc['photo']['sha256'])
             with req(probe,'owner',self.desc) as r:self.assertEqual(json.load(r),{'present':True})
+            batch='/api/private/photo-batch-probe'
+            with self.assertRaises(urllib.error.HTTPError) as ex:req(batch,body=[self.desc])
+            self.assertEqual(ex.exception.code,401)
+            with self.assertRaises(urllib.error.HTTPError):req(batch,'tech',[self.desc])
+            with req(batch,'owner',[self.desc]) as r:self.assertEqual(json.load(r),{'receipts':[{'id':self.desc['id'],'present':True}]})
+            with req(manifest+'&limit=16','owner') as r:self.assertEqual(json.load(r)['events'],[self.desc])
             with req(manifest,'owner') as r:self.assertEqual(json.load(r)['events'],[self.desc])
         finally:s.shutdown();s.server_close();t.join()
 if __name__=='__main__':unittest.main(verbosity=2)
