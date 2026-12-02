@@ -20,6 +20,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.locator('#token').fill(token);page.locator('#sync').click();expect(page.locator('#status')).to_contain_text('Sync complete:')
             connect(tech,'tech-token');expect(tech.get_by_text('1 authorized visits cached',exact=False)).to_be_visible();expect(tech.get_by_text(m['visits'][1]['id'],exact=False)).to_have_count(0)
             tech.get_by_role('button',name='Open assignment',exact=True).click()
+            # Point guidance is advisory, scoped and available offline; saving still checks a fresh fix.
+            tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Location matches the sampling point')
+            tc.set_geolocation({'latitude':site['latitude']+.01,'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Not confidently inside')
+            tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':25});tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).not_to_contain_text('Location matches the sampling point')
+            tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Location matches the sampling point')
+            assert tech.evaluate('events.length')==0
             im=Image.new('RGB',(640,480));d=ImageDraw.Draw(im)
             for y in range(0,480,16):
                 for x in range(0,640,16):d.rectangle((x,y,x+15,y+15),fill=(20,70,30) if (x//16+y//16)%2 else (220,210,150))
@@ -29,6 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
             tc.set_geolocation({'latitude':site['latitude'],'longitude':site['longitude'],'accuracy':4});tech.get_by_role('button',name='Verify location and save').click();expect(tech.locator('#status')).to_contain_text('Original saved on this device.')
             assert tech.evaluate('events.length')==1;tech.evaluate('navigator.serviceWorker.ready');tech.wait_for_function('navigator.serviceWorker.controller !== null');tc.set_offline(True);tech.reload();expect(tech.locator('#status')).to_contain_text('Offline profile loaded');assert tech.evaluate('events.length')==1
             tech.get_by_role('button',name='Open assignment',exact=True).click();expect(tech.get_by_text('Sampling point S1 · whole',exact=True)).to_be_visible()
+            tech.get_by_role('button',name='Check my location').click();expect(tech.locator('#point-guidance')).to_contain_text('Location matches the sampling point');assert tech.evaluate('events.length')==1
             tech.get_by_label('Why can you not complete this task?').fill('Need assistance from safe location');tech.get_by_role('button',name='Save help request').click();expect(tech.locator('#status')).to_contain_text('Help saved on this device.')
             tc.set_offline(False);connect(tech,'tech-token');assert a.verify()=={'events':2,'photos':1}
             connect(owner,'owner-token');expect(owner.get_by_text('Assistance: Need assistance from safe location')).to_be_visible();expect(owner.get_by_role('heading',name='Priority review queue')).to_be_visible();expect(owner.get_by_text('Help requested — '+v['fieldId'],exact=False)).to_be_visible();owner.get_by_role('button',name='Calculate suggested visits').click();expect(owner.get_by_text('Suggestions only. No new assignments or access changes saved.')).to_be_visible()
