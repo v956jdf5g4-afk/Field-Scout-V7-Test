@@ -1,4 +1,4 @@
-# Field Scout private synthetic prototype 0.16 — development only
+# Field Scout private synthetic prototype 0.17 candidate — development only
 
 No real customer data, public deployment, paid APIs, automatic field-entry clearance, pesticide or fertilizer recommendations. This is a separate local test application, not a replacement for the deployed V7.3.0 app. Preserve all previous data and packages. The verified source ZIP contains no private records, secrets or installed environment.
 
@@ -56,6 +56,10 @@ Renew defaults to the prior scope; explicit --visit flags replace it within the 
 ## Digest-verified photograph synchronization (0.16)
 
 Synchronization checks original SHA-256, byte size, MIME and immutable record context. Unchanged photographs are not retransmitted. New and missing originals still transfer. If a conflict or corrupt original is detected, retain the device record and investigate; do not reset or delete the local archive. Interrupted transfers may be retried. After restoring an older verified archive, run synchronization with properly authorized device credentials; missing device originals are reuploaded. Never overwrite an active archive, bypass scope checks or restore stale credentials. Legacy endpoints remain available; no database migration. Metadata requests still scale with record count; large-archive and physical-device trials remain open.
+
+## Bounded metadata batching (0.17 candidate)
+
+The paired browser and server use batches of at most 16 photo receipts or manifest events, with a 256 KiB metadata ceiling. Every original is still hash-checked, scope is enforced, missing originals are transferred separately and interrupted sync is safe to retry. Legacy single-record requests remain supported. Candidate pending CI; do not use for real data or infer physical device performance. All-record scans remain a scalability limitation.
 
 ## Independent recovery
 
