@@ -25,7 +25,7 @@ function pointGuidance(fix,field,site,year,now=Date.now()){
  if(assignment.state!=='assigned'||assignment.fieldId!==field.id||assignment.geometryVersion!==field.geometryVersion)return {state:'field-uncertain'};
  const [dx,dy]=project([fix.longitude,fix.latitude],[site.longitude,site.latitude]),distance=Math.hypot(dx,dy),accuracy=fix.accuracy;
  if(distance+accuracy<=site.radiusM)return {state:'at-point'};
- if(distance<=accuracy)return {state:'point-uncertain'};
+ if(distance<=accuracy*2)return {state:'point-uncertain'};
  const angle=(Math.atan2(-dx,-dy)*180/Math.PI+360)%360;
  return {state:'away',distanceM:Math.max(5,Math.round(distance/5)*5),direction:['north','northeast','east','southeast','south','southwest','west','northwest'][Math.round(angle/45)%8]};
 }
